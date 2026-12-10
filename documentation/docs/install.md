@@ -51,7 +51,7 @@ llmdot/
 Until packages are published, clone the repository and reference the projects directly.
 
 ```bash
-git clone https://github.com/cognisoc/llmdot.git
+git clone https://github.com/local-llm-net/llmdot.git
 cd llmdot
 dotnet build Llmdot.sln
 ```

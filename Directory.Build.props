@@ -12,12 +12,12 @@
   <!-- NuGet package metadata (applied to all packable projects) -->
   <PropertyGroup>
     <Version>0.1.0</Version>
-    <Authors>cognisoc</Authors>
-    <Company>cognisoc</Company>
-    <Copyright>Copyright (c) 2026 cognisoc</Copyright>
+    <Authors>local-llm.net</Authors>
+    <Company>local-llm.net</Company>
+    <Copyright>Copyright (c) 2026 local-llm.net</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/cognisoc/llmdot</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/cognisoc/llmdot.git</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/local-llm-net/llmdot</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/local-llm-net/llmdot.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>llm;gguf;inference;ai;dotnet;local-ai;machine-learning</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
