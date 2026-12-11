@@ -62,13 +62,6 @@ public sealed class ChatSession
             yield return piece;
         }
 
-        var tail = decoder.Flush();
-        if (tail.Length > 0)
-        {
-            sb.Append(tail);
-            yield return tail;
-        }
-
         var assistantText = sb.ToString();
         if (!string.IsNullOrEmpty(assistantText))
             _history.Add(new ChatMessageEntry("assistant", assistantText));

@@ -139,7 +139,20 @@ public class BpeTokenizerTests
         var pieces = ids.Select(decoder.Append).ToList();
 
         Assert.Equal(new[] { "", "", "€", "!" }, pieces);
-        Assert.Equal(string.Empty, decoder.Flush());
+    }
+
+    [Fact]
+    public void StreamingDecoder_NeverEmitsATruncatedCharacter()
+    {
+        var tokenizer = CreateBpe([]);
+        var ids = tokenizer.Encode("a€");
+        var decoder = tokenizer.CreateStreamingDecoder();
+
+        // Generation stopped after the first byte of €: only "a" is ever produced.
+        Assert.Equal("a", decoder.Append(ids[0]) + decoder.Append(ids[1]));
+
+        decoder.Reset();
+        Assert.Equal("b", decoder.Append(tokenizer.Encode("b")[0]));
     }
 
     [Fact]

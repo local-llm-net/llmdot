@@ -76,10 +76,6 @@ public sealed class LlmdotChatClient : IChatClient
             if (text.Length > 0)
                 yield return new ChatResponseUpdate(ChatRole.Assistant, text);
         }
-
-        var tail = decoder.Flush();
-        if (tail.Length > 0)
-            yield return new ChatResponseUpdate(ChatRole.Assistant, tail);
     }
 
     public ChatClientMetadata Metadata => _metadata;

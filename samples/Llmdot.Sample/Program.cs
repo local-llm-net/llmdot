@@ -179,7 +179,7 @@ public static class Program
         foreach (var tokenId in engine.Generate(tokens, new GenerationOptions { MaxTokens = maxTokens }, cts.Token).ToBlockingEnumerable())
             Console.Write(decoder.Append(tokenId));
 
-        Console.WriteLine(decoder.Flush());
+        Console.WriteLine();
     }
 
     private static int[] PreparePromptTokens(LoadedModel model, string prompt)

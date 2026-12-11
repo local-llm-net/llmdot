@@ -23,7 +23,7 @@ internal static class CompleteCommand
         await foreach (var tokenId in engine.Generate(tokens, genOptions, cancellationToken))
             Console.Write(decoder.Append(tokenId));
 
-        Console.WriteLine(decoder.Flush());
+        Console.WriteLine();
         return 0;
     }
 }
