@@ -539,6 +539,22 @@ internal static class TensorOps
         ApplyRoPECore(query, key, cosBuf, sinBuf, halfDim, sameSpan, vecSize);
     }
 
+    /// <summary>
+    /// Applies RoPE in llama.cpp's <c>NORM</c> layout, rotating adjacent pairs <c>(x[2i], x[2i+1])</c> by
+    /// <c>position * freqTable[i]</c>. Dimensions beyond <c>2 * freqTable.Length</c> are left unchanged.
+    /// </summary>
+    public static void ApplyRoPEInterleaved(Span<float> x, int position, ReadOnlySpan<float> freqTable)
+    {
+        for (var i = 0; i < freqTable.Length; i++)
+        {
+            var (sin, cos) = MathF.SinCos(position * freqTable[i]);
+            var x0 = x[2 * i];
+            var x1 = x[2 * i + 1];
+            x[2 * i] = x0 * cos - x1 * sin;
+            x[2 * i + 1] = x0 * sin + x1 * cos;
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void ApplyRoPECore(Span<float> query, Span<float> key, ReadOnlySpan<float> cosBuf, ReadOnlySpan<float> sinBuf, int halfDim, bool sameSpan, int vecSize)
     {

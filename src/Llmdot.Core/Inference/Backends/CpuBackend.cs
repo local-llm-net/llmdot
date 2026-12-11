@@ -26,6 +26,9 @@ internal sealed class CpuBackend : IComputeBackend
     public void ApplyRoPE(Span<float> query, Span<float> key, int headDim, int position, ReadOnlySpan<float> freqTable) =>
         TensorOps.ApplyRoPE(query, key, headDim, position, freqTable);
 
+    public void ApplyRoPEInterleaved(Span<float> x, int position, ReadOnlySpan<float> freqTable) =>
+        TensorOps.ApplyRoPEInterleaved(x, position, freqTable);
+
     public void Softmax(Span<float> input, float? softcap = null) =>
         VectorMath.Softmax(input, softcap);
 

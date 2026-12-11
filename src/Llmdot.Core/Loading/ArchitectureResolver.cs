@@ -91,6 +91,7 @@ internal static class ArchitectureResolver
             HasPostNorm = hasPostNorm,
             RopeFreqBase = ropeFreqBase,
             RopeDimensionCount = ropeDimCount,
+            RopeType = ResolveRopeType(arch),
             RopeScalingType = ropeScalingType,
             RopeScalingFactor = ropeScalingFactor,
             FfnType = ffnType,
@@ -118,6 +119,14 @@ internal static class ArchitectureResolver
         "gemma" or "gemma2" => ExecutionTemplate.GemmaLike,
         "lfm2" or "lfm2_moe" => ExecutionTemplate.Lfm2Like,
         _ => ExecutionTemplate.LlamaLike,
+    };
+
+    // Mirrors llama.cpp's llama_model_rope_type: GGUF "llama" checkpoints have their Q/K rows
+    // permuted by the converter so that adjacent dimensions form the rotation pairs.
+    internal static RopeType ResolveRopeType(string arch) => arch.ToLowerInvariant() switch
+    {
+        "llama" => RopeType.Normal,
+        _ => RopeType.NeoX,
     };
 
     internal static AttentionType DetermineAttentionType(int headCount, int headCountKv)

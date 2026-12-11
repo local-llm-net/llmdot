@@ -326,6 +326,7 @@ public sealed class InferenceEngine
                 ? buf.FfnBuf.AsSpan(0, fusedCols)
                 : new float[fusedCols];
             MatMulFromTensor(input, fusedTensor, fusedBuf, fusedCols);
+            AddBias(fusedBuf, layerTensors.FusedQkvBias);
             fusedBuf[..qDim].CopyTo(q);
             fusedBuf[qDim..(qDim + layerKvDim)].CopyTo(k);
             fusedBuf[(qDim + layerKvDim)..].CopyTo(v);
@@ -337,18 +338,21 @@ public sealed class InferenceEngine
                 var qTensor = _model.GetTensor(layerTensors.Q.Name);
                 var qCols = (int)(qTensor.ElementCount / (ulong)hidden);
                 MatMulFromTensor(input, qTensor, q, qCols);
+                AddBias(q, layerTensors.QBias);
             }
             if (layerTensors.K is not null)
             {
                 var kTensor = _model.GetTensor(layerTensors.K.Name);
                 var kCols = (int)(kTensor.ElementCount / (ulong)hidden);
                 MatMulFromTensor(input, kTensor, k, kCols);
+                AddBias(k, layerTensors.KBias);
             }
             if (layerTensors.V is not null)
             {
                 var vTensor = _model.GetTensor(layerTensors.V.Name);
                 var vCols = (int)(vTensor.ElementCount / (ulong)hidden);
                 MatMulFromTensor(input, vTensor, v, vCols);
+                AddBias(v, layerTensors.VBias);
             }
         }
 
@@ -360,10 +364,7 @@ public sealed class InferenceEngine
         }
 
         for (var h = 0; h < headCount; h++)
-        {
-            var qHead = q.Slice(h * headDim, headDim);
-            _backend.ApplyRoPE(qHead, qHead, headDim, position, _ropeFreqs);
-        }
+            ApplyRoPE(q.Slice(h * headDim, headDim), position);
 
         if (layerTensors.AttentionKNorm is not null)
         {
@@ -376,7 +377,7 @@ public sealed class InferenceEngine
         {
             var kHead = k.Slice(h * headDim, headDim);
             var vHead = v.Slice(h * headDim, headDim);
-            _backend.ApplyRoPE(kHead, kHead, headDim, position, _ropeFreqs);
+            ApplyRoPE(kHead, position);
             kHead.CopyTo(kvCache.GetKeySlot(layer, position).Slice(h * headDim, headDim));
             vHead.CopyTo(kvCache.GetValueSlot(layer, position).Slice(h * headDim, headDim));
         }
@@ -446,7 +447,24 @@ public sealed class InferenceEngine
         var outCols = (int)(outTensor.ElementCount / (ulong)(headCount * headDim));
         var projected = buf.AttnOutBuf.AsSpan(0, hidden);
         MatMulFromTensor(result, outTensor, projected, outCols);
+        AddBias(projected, layerTensors.AttnOutputBias);
         projected.CopyTo(buf.AttnResultBuf.AsSpan(0, hidden));
+    }
+
+    private void ApplyRoPE(Span<float> head, int position)
+    {
+        if (_cfg.RopeType == RopeType.Normal)
+            _backend.ApplyRoPEInterleaved(head, position, _ropeFreqs);
+        else
+            _backend.ApplyRoPE(head, head, head.Length, position, _ropeFreqs);
+    }
+
+    private void AddBias(Span<float> values, GgufTensorInfo? bias)
+    {
+        if (bias is null)
+            return;
+        var weights = _model.GetDequantizedWeights(bias.Name);
+        _backend.Add(values, weights.AsSpan(0, values.Length));
     }
 
     private void FfnForward(int layer, ReadOnlySpan<float> input, float[] ffnBuf, float[] resultBuf)
@@ -464,6 +482,7 @@ public sealed class InferenceEngine
             var upCols = (int)(upTensor.ElementCount / (ulong)hidden);
 
             MatMulFromTensor(input, gateTensor, ffnBuf.AsSpan(0, gateCols), gateCols);
+            AddBias(ffnBuf.AsSpan(0, gateCols), layerTensors.FfnGateBias);
 
             if (_cfg.FfnType == FfnType.SwiGLU)
                 _backend.SiluInPlace(ffnBuf.AsSpan(0, gateCols));
@@ -471,8 +490,10 @@ public sealed class InferenceEngine
                 _backend.Gelu(ffnBuf.AsSpan(0, gateCols), ffnBuf.AsSpan(0, gateCols));
 
             MatMulFromTensor(input, upTensor, ffnBuf.AsSpan(gateCols, upCols), upCols);
+            AddBias(ffnBuf.AsSpan(gateCols, upCols), layerTensors.FfnUpBias);
             _backend.Mul(ffnBuf.AsSpan(0, gateCols), ffnBuf.AsSpan(gateCols, upCols), ffnBuf.AsSpan(0, gateCols));
             MatMulFromTensor(ffnBuf.AsSpan(0, gateCols), downTensor, resultBuf.AsSpan(0, hidden), hidden);
+            AddBias(resultBuf.AsSpan(0, hidden), layerTensors.FfnDownBias);
         }
         else
         {
@@ -481,8 +502,10 @@ public sealed class InferenceEngine
             var upCols = (int)(upTensor.ElementCount / (ulong)hidden);
 
             MatMulFromTensor(input, upTensor, ffnBuf.AsSpan(0, upCols), upCols);
+            AddBias(ffnBuf.AsSpan(0, upCols), layerTensors.FfnUpBias);
             _backend.Gelu(ffnBuf.AsSpan(0, upCols), ffnBuf.AsSpan(0, upCols));
             MatMulFromTensor(ffnBuf.AsSpan(0, upCols), downTensor, resultBuf.AsSpan(0, hidden), hidden);
+            AddBias(resultBuf.AsSpan(0, hidden), layerTensors.FfnDownBias);
         }
     }
 
