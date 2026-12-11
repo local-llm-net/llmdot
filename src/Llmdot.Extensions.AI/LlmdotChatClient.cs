@@ -35,7 +35,7 @@ public sealed class LlmdotChatClient : IChatClient
         CancellationToken cancellationToken = default)
     {
         var prompt = FormatChatMessages(messages);
-        var tokens = _model.Tokenizer.Encode(prompt);
+        var tokens = ChatSession.EncodePrompt(_model.Tokenizer, prompt);
 
         var genOptions = ToGenerationOptions(options);
 
@@ -65,15 +65,21 @@ public sealed class LlmdotChatClient : IChatClient
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var prompt = FormatChatMessages(messages);
-        var tokens = _model.Tokenizer.Encode(prompt);
+        var tokens = ChatSession.EncodePrompt(_model.Tokenizer, prompt);
 
         var genOptions = ToGenerationOptions(options);
 
+        var decoder = _model.Tokenizer.CreateStreamingDecoder();
         await foreach (var token in _engine.Generate(tokens, genOptions, cancellationToken))
         {
-            var text = _model.Tokenizer.Decode(token);
-            yield return new ChatResponseUpdate(ChatRole.Assistant, text);
+            var text = decoder.Append(token);
+            if (text.Length > 0)
+                yield return new ChatResponseUpdate(ChatRole.Assistant, text);
         }
+
+        var tail = decoder.Flush();
+        if (tail.Length > 0)
+            yield return new ChatResponseUpdate(ChatRole.Assistant, tail);
     }
 
     public ChatClientMetadata Metadata => _metadata;

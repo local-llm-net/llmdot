@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Text;
-using Llmdot.Models;
 using Llmdot.Sampling;
 using Llmdot.Tokenization;
 
@@ -14,7 +13,6 @@ public sealed class ChatSession
 {
     private readonly InferenceEngine _engine;
     private readonly BpeTokenizer _tokenizer;
-    private readonly TransformerConfig _config;
     private readonly ChatTemplate? _chatTemplate;
     private readonly List<ChatMessageEntry> _history = [];
 
@@ -22,7 +20,6 @@ public sealed class ChatSession
     {
         _engine = new InferenceEngine(model);
         _tokenizer = model.Tokenizer;
-        _config = model.Config;
         _chatTemplate = model.ChatTemplate;
     }
 
@@ -39,48 +36,55 @@ public sealed class ChatSession
             ? _chatTemplate.Format(_history)
             : FallbackFormat(_history);
 
-        var promptTokens = _tokenizer.Encode(formattedPrompt);
-
-        if (_history.Count == 1 && _config.BosTokenId > 0)
-            promptTokens = [_config.BosTokenId, .. promptTokens];
-
-        var eosString = _config.EosTokenId >= 0 ? _tokenizer.Decode([_config.EosTokenId]) : string.Empty;
-        var stopSeqs = new List<string>(options.StopSequences);
-        if (!string.IsNullOrEmpty(eosString))
-            stopSeqs.Add(eosString);
-        if (!string.IsNullOrEmpty(options.StopSequence) && !stopSeqs.Contains(options.StopSequence))
-            stopSeqs.Add(options.StopSequence);
+        var promptTokens = EncodePrompt(_tokenizer, formattedPrompt);
 
         var effectiveOptions = new GenerationOptions
         {
             MaxTokens = options.MaxTokens,
             Sampling = options.Sampling,
-            StopSequences = stopSeqs.ToArray(),
+            StopSequences = string.IsNullOrEmpty(options.StopSequence) || options.StopSequences.Contains(options.StopSequence)
+                ? options.StopSequences
+                : [.. options.StopSequences, options.StopSequence],
         };
 
         var sb = new StringBuilder();
-        var prevText = string.Empty;
+        var decoder = _tokenizer.CreateStreamingDecoder();
 
         await foreach (var tokenId in _engine.Generate(promptTokens, effectiveOptions, cancellationToken))
         {
-            var piece = _tokenizer.Decode([tokenId]);
-            sb.Append(piece);
-            var currentText = sb.ToString();
+            var piece = decoder.Append(tokenId);
+            if (sb.Length == 0)
+                piece = piece.TrimStart();
+            if (piece.Length == 0)
+                continue;
 
-            if (currentText.Length > prevText.Length)
-            {
-                var newText = currentText[prevText.Length..];
-                prevText = currentText;
-                yield return newText;
-            }
+            sb.Append(piece);
+            yield return piece;
+        }
+
+        var tail = decoder.Flush();
+        if (tail.Length > 0)
+        {
+            sb.Append(tail);
+            yield return tail;
         }
 
         var assistantText = sb.ToString();
-        if (!string.IsNullOrEmpty(eosString) && assistantText.EndsWith(eosString, StringComparison.Ordinal))
-            assistantText = assistantText[..^eosString.Length];
-
         if (!string.IsNullOrEmpty(assistantText))
             _history.Add(new ChatMessageEntry("assistant", assistantText));
+    }
+
+    /// <summary>
+    /// Tokenizes a rendered chat prompt: special-token text (for example <c>&lt;|im_start|&gt;</c>) maps
+    /// to its token id, and BOS is added when the model requests it unless the template already
+    /// emitted one.
+    /// </summary>
+    internal static int[] EncodePrompt(BpeTokenizer tokenizer, string prompt)
+    {
+        var tokens = tokenizer.Encode(prompt, addSpecialTokens: true, parseSpecialTokens: true);
+        if (tokenizer.AddBosToken && tokens.Length >= 2 && tokens[0] == tokenizer.BosTokenId && tokens[1] == tokenizer.BosTokenId)
+            return tokens[1..];
+        return tokens;
     }
 
     public void Reset() => _history.Clear();

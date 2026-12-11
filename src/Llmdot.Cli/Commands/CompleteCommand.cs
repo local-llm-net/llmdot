@@ -16,19 +16,14 @@ internal static class CompleteCommand
         using var model = LoadedModel.Load(stream);
         var engine = new InferenceEngine(model);
 
-        var tokens = model.Tokenizer.Encode(prompt);
-        if (model.Config.BosTokenId > 0)
-            tokens = [model.Config.BosTokenId, .. tokens];
-
+        var tokens = model.Tokenizer.Encode(prompt, addSpecialTokens: true, parseSpecialTokens: true);
         var genOptions = options.ToGenerationOptions();
+        var decoder = model.Tokenizer.CreateStreamingDecoder();
 
         await foreach (var tokenId in engine.Generate(tokens, genOptions, cancellationToken))
-        {
-            var piece = model.Tokenizer.Decode([tokenId]);
-            Console.Write(piece);
-        }
+            Console.Write(decoder.Append(tokenId));
 
-        Console.WriteLine();
+        Console.WriteLine(decoder.Flush());
         return 0;
     }
 }

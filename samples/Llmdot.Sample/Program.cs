@@ -175,20 +175,15 @@ public static class Program
         var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
 
+        var decoder = model.Tokenizer.CreateStreamingDecoder();
         foreach (var tokenId in engine.Generate(tokens, new GenerationOptions { MaxTokens = maxTokens }, cts.Token).ToBlockingEnumerable())
-            Console.Write(model.Tokenizer.Decode([tokenId]));
+            Console.Write(decoder.Append(tokenId));
 
-        Console.WriteLine();
+        Console.WriteLine(decoder.Flush());
     }
 
     private static int[] PreparePromptTokens(LoadedModel model, string prompt)
     {
-        var tokens = model.Tokenizer.Encode(prompt);
-        var bosTokenId = model.Config.BosTokenId;
-
-        if (bosTokenId > 0 && (tokens.Length == 0 || tokens[0] != bosTokenId))
-            return [bosTokenId, .. tokens];
-
-        return tokens;
+        return model.Tokenizer.Encode(prompt, addSpecialTokens: true, parseSpecialTokens: true);
     }
 }

@@ -71,6 +71,12 @@ public sealed class InferenceEngine
         return freqs;
     }
 
+    /// <summary>
+    /// Runs the prompt through the model and yields sampled tokens. Generation ends after
+    /// <see cref="GenerationOptions.MaxTokens"/> tokens, when a stop sequence appears, when the context
+    /// is full, or when the model produces an end-of-generation token (EOS, end-of-turn), which is not
+    /// yielded.
+    /// </summary>
     public async IAsyncEnumerable<int> Generate(
         int[] promptTokens,
         GenerationOptions options,
@@ -96,6 +102,7 @@ public sealed class InferenceEngine
 
         var generated = 0;
         var stopSequences = options.StopSequences;
+        var stopDecoder = stopSequences is { Length: > 0 } ? _tokenizer.CreateStreamingDecoder() : null;
         var generatedText = new System.Text.StringBuilder();
         var recentTokens = new List<int>(promptTokens);
         var repeatWindowSize = options.Sampling.RepeatPenaltyWindowSize;
@@ -106,17 +113,17 @@ public sealed class InferenceEngine
                 _backend.Softcap(logits, _cfg.FinalLogitSoftcap.Value);
 
             var nextToken = _sampler.Sample(logits, options.Sampling, _buffers.SamplingBuf, _buffers.SamplingIdxBuf, recentTokens);
+            if (_tokenizer.IsEndOfGeneration(nextToken))
+                yield break;
+
             recentTokens.Add(nextToken);
             if (recentTokens.Count > repeatWindowSize + 1)
                 recentTokens.RemoveRange(0, recentTokens.Count - repeatWindowSize - 1);
             yield return nextToken;
 
-            if (nextToken == _cfg.EosTokenId)
-                yield break;
-
-            if (stopSequences is { Length: > 0 })
+            if (stopDecoder is not null)
             {
-                generatedText.Append(_tokenizer.Decode(nextToken));
+                generatedText.Append(stopDecoder.Append(nextToken));
                 var text = generatedText.ToString();
                 foreach (var stop in stopSequences)
                 {
@@ -125,9 +132,12 @@ public sealed class InferenceEngine
                 }
             }
 
+            generated++;
+            if (generated >= options.MaxTokens || _kvCache.CurrentPosition >= _cfg.ContextLength)
+                yield break;
+
             logits = ProcessToken(nextToken, _kvCache.CurrentPosition, _kvCache, _buffers);
             _kvCache.Advance();
-            generated++;
         }
     }
 
