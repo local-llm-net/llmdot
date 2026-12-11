@@ -167,7 +167,9 @@ user-secrets/
 *.ckpt
 *.h5
 *.msgpack
-models/
+# Anchored to the repo root: an unanchored "models/" also matched
+# src/Llmdot.Core/Models/ on case-insensitive filesystems (macOS/Windows).
+/models/
 model-cache/
 .cache/
 hf-cache/
