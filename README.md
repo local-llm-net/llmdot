@@ -4,7 +4,7 @@
 
 [![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%209.0%20%7C%2010.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![NuGet](https://img.shields.io/nuget/v/Llmdot.Core)](https://www.nuget.org/packages/Llmdot.Core)
+[![NuGet](https://img.shields.io/nuget/v/Llmdot.Cli?label=nuget%20Llmdot.Cli)](https://www.nuget.org/packages/Llmdot.Cli)
 [![Build](https://github.com/local-llm-net/llmdot/actions/workflows/ci.yml/badge.svg)](https://github.com/local-llm-net/llmdot/actions)
 [![GGUF](https://img.shields.io/badge/format-GGUF-8A2BE2)](https://github.com/ggerganov/ggml/blob/master/docs/gguf.md)
 [![AOT](https://img.shields.io/badge/NativeAOT-friendly-success)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
@@ -12,29 +12,71 @@
 
 *A .NET-native local inference runtime for GGUF language models. CPU-first. Managed-by-default. Idiomatic. Trimming- and NativeAOT-friendly.*
 
-**[Website](https://llmdot.local-llm.net)** · **[Docs](https://docs.local-llm.net/llmdot/)** · **[NuGet](https://www.nuget.org/packages/Llmdot.Core)**
+**[Website](https://llmdot.local-llm.net)** · **[Docs](https://docs.local-llm.net/llmdot/)** · **[GitHub](https://github.com/local-llm-net/llmdot)** · **[NuGet (CLI)](https://www.nuget.org/packages/Llmdot.Cli)**
 
 [Vision](doc/vision.md) • [Architecture](doc/architecture.md) • [Roadmap](doc/roadmap.md) • [Platform Strategy](doc/platform-strategy.md) • [Model Reference](doc/model-architectures.md)
+
+[![The llmdot website homepage: "Run local GGUF language models from .NET", with a C# code sample that loads a GGUF model and streams tokens](doc/images/website-home.png)](https://llmdot.local-llm.net)
 
 ---
 
 ## What is llmdot
 
-`llmdot` is a native .NET runtime for local language model inference built around the **GGUF** model format. It executes major decoder-only transformer and hybrid architectures in the **1–8B parameter range** — including multimodal variants — through architecture-agnostic execution templates resolved from GGUF metadata at load time.
+`llmdot` is a native .NET runtime for local language model inference built around the **GGUF** model format. It executes major decoder-only transformer and hybrid architectures in the **1–8B parameter range** (multimodal variants are planned) through architecture-agnostic execution templates resolved from GGUF metadata at load time.
 
 The project is designed around a single opinionated goal: **make local LLM execution in .NET as simple as adding a NuGet package, loading a GGUF file, and streaming tokens**. The default path is pure managed code with zero native runtime dependencies, focused on CPU-first execution. Optional packages provide GPU acceleration through thin backend adapters.
 
+The API as it exists in the repository today:
+
 ```csharp
-using Llmdot;
+using Llmdot.Inference;
 
-await using var model = await LlmModel.LoadAsync("phi-3-mini-q4_k_m.gguf");
-await using var session = model.CreateChatSession();
+using var model = LoadedModel.Load(File.OpenRead("phi-3-mini-q4_k_m.gguf"));
+var session = new ChatSession(model);
 
-await foreach (var token in session.StreamAsync("Explain GGUF in one paragraph."))
-    Console.Write(token);
+await foreach (var text in session.GenerateAsync("Explain GGUF in one paragraph.",
+                   new GenerationOptions { MaxTokens = 256 }))
+    Console.Write(text);
 ```
 
-> The code sample above reflects the target API shape. See [roadmap](doc/roadmap.md) for the current state of the implementation.
+`LoadedModel.Load` takes ownership of the stream. `ChatSession` formats the conversation with the chat template embedded in the GGUF file (falling back to a generic format when there is none) and keeps multi-turn history; call `Reset()` to clear it. For raw completion without a chat template, use `InferenceEngine` directly. A simpler `LlmModel.LoadAsync(...)` / `CreateChatSession()` facade is the target API shape and is not implemented yet. See [doc/roadmap.md](doc/roadmap.md).
+
+---
+
+## Quick start
+
+> **Pre-alpha.** The library packages (`Llmdot.Core`, `Llmdot.Extensions.AI`, `Llmdot.Metal`, `Llmdot.Vulkan`) are **not yet published to NuGet**; reference the projects in this repository directly. Only the `llmdot` command-line tool is on NuGet so far ([`Llmdot.Cli` 0.1.0](https://www.nuget.org/packages/Llmdot.Cli)).
+
+Install the CLI as a .NET global tool and point it at any supported GGUF file:
+
+```bash
+dotnet tool install -g Llmdot.Cli
+
+llmdot info     model.gguf                              # architecture, layers, heads, RoPE, chat template, ...
+llmdot chat     model.gguf "Explain GGUF in one paragraph."  # omit the prompt for interactive chat
+llmdot complete model.gguf "The capital of France is" --max-tokens 32 --temperature 0
+```
+
+Sampling options: `--max-tokens`, `--temperature`, `--top-k`, `--top-p`, `--repeat-penalty`, `--seed`. Run `llmdot --help` for defaults.
+
+Using `Microsoft.Extensions.AI`? Register llmdot as an `IChatClient`:
+
+```csharp
+using Llmdot.Extensions.AI;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
+services.AddLlmdot("phi-3-mini-q4_k_m.gguf");   // or AddLlmdot(o => { o.ModelPath = ...; o.Temperature = 0.7f; })
+
+var chat = services.BuildServiceProvider().GetRequiredService<IChatClient>();
+
+await foreach (var update in chat.GetStreamingResponseAsync(
+                   [new ChatMessage(ChatRole.User, "Explain GGUF in one paragraph.")]))
+    Console.Write(update.Text);
+```
+
+More in the docs: [getting started](https://docs.local-llm.net/llmdot/getting-started/), [CLI](https://docs.local-llm.net/llmdot/cli/), [Microsoft.Extensions.AI](https://docs.local-llm.net/llmdot/extensions-ai/), [GPU backends](https://docs.local-llm.net/llmdot/gpu-backends/) (sources in [documentation/docs](documentation/docs)).
 
 ---
 
@@ -51,7 +93,7 @@ The .NET inference landscape today forces developers into one of two uncomfortab
 
 - **GGUF-native** execution with no conversion pipeline
 - **Pure managed core** — trimming-friendly, NativeAOT-friendly, single-file publish-friendly
-- **Idiomatic .NET APIs** built for `IAsyncEnumerable<T>` streaming, DI, and `Microsoft.Extensions.Hosting`
+- **Idiomatic .NET APIs** built for `IAsyncEnumerable<T>` streaming, dependency injection, and `Microsoft.Extensions.AI`
 - **Config-driven architectures** — new model families plug into existing execution templates with zero engine code
 - **Focus on the common case** — small-to-mid quantized models where developer experience beats peak throughput
 
@@ -73,7 +115,7 @@ If you have ever thought *"I just want to load a GGUF file in my ASP.NET Core ap
 
 1. **Zero native dependencies in the core path.** The default install is pure managed .NET. Native acceleration is always additive.
 2. **GGUF is the ingestion format.** No ONNX conversion. No proprietary packaging. Community models work out of the box.
-3. **Architecture support is declarative, not hard-coded.** New model families are resolved through `TransformerConfig` from GGUF metadata.
+3. **Architecture support is declarative, not hard-coded.** Model families are resolved into a `TransformerConfig` from GGUF metadata.
 4. **Model compatibility is decoupled from hardware backend.** CPU, Vulkan, or Metal — same model, same code.
 5. **Optimize for the common case.** 1–8B quantized models on consumer hardware. Small enough to fit, big enough to matter.
 6. **Incremental acceleration.** Backends offload individual operations, not entire graphs. No all-or-nothing rewrites.
@@ -86,12 +128,14 @@ All supported architectures collapse into **four execution templates**. Within e
 
 | Template | Architectures | Example Models |
 |---|---|---|
-| **LLaMA-like** (sequential pre-norm) | `llama`, `phi3`, `qwen2`, `stablelm`, `mistral` | LLaMA-3.2, Qwen-2, Phi-3, Mistral-7B, StableLM-2 |
+| **LLaMA-like** (sequential pre-norm) | `llama`, `phi3`, `qwen2`, `stablelm` | LLaMA-3.2, Qwen-2, Phi-3, Mistral-7B (`llama` arch in GGUF), StableLM-2 |
 | **GPT-NeoX-like** (parallel residual) | `gptneox`, `phi2` | Pythia, Phi-2 |
 | **Gemma-like** (embedding scaling + post-norm) | `gemma`, `gemma2` | Gemma 2B, Gemma-2 2B/9B |
 | **LFM2-like** (hybrid convolution-attention) | `lfm2`, `lfm2_moe` | LFM2 350M–2.6B, LFM2-VL, LFM2-8B-A1B |
 
-Multimodal variants (vision-language via SigLIP2, speech via FastConformer/Mimi) plug in as modality encoders on top of the base LLM backbone — the core runtime is unchanged.
+Multimodal variants (vision-language via SigLIP2, speech via FastConformer/Mimi) are planned as modality encoders on top of the base LLM backbone, leaving the core runtime unchanged. They are not implemented yet.
+
+Quantization formats: Q4_0, Q8_0, K-quants (Q2_K–Q6_K), F16, BF16 and F32. GGUF v2 and v3 files are accepted.
 
 See [doc/model-architectures.md](doc/model-architectures.md) for the full reference.
 
@@ -129,9 +173,9 @@ See [doc/model-architectures.md](doc/model-architectures.md) for the full refere
                │                         │
          ┌─────▼─────┐            ┌──────▼──────┐
          │ CPU       │            │ Optional    │
-         │ (default, │            │ GPU: Vulkan │
-         │  managed) │            │ / Metal /   │
-         │           │            │ CUDA        │
+         │ (default, │            │ GPU: Metal  │
+         │  managed) │            │ / Vulkan    │
+         │           │            │ (experim.)  │
          └───────────┘            └─────────────┘
 ```
 
@@ -163,15 +207,16 @@ The model graph reads only from a resolved `TransformerConfig` — never from ra
 
 ## Packaging
 
-| Package | Purpose | Dependencies |
-|---|---|---|
-| `Llmdot.Core` | GGUF loader, model graph, CPU backend, sampling, tokenizer | Pure managed .NET |
-| `Llmdot.Extensions.AI` | `IChatClient` + `Microsoft.Extensions.AI` integration | `Llmdot.Core` |
-| `Llmdot.Backends.Vulkan` *(planned)* | Vulkan compute acceleration | Native Vulkan loader |
-| `Llmdot.Backends.Metal` *(planned)* | Metal compute acceleration (Apple Silicon) | Native Metal |
-| `Llmdot.Multimodal.Vision` *(planned)* | SigLIP2 vision encoder + connector | `Llmdot.Core` |
+| Package | Purpose | Dependencies | Status |
+|---|---|---|---|
+| `Llmdot.Core` | GGUF loader, model graph, CPU backend, sampling, tokenizer, chat templates | Pure managed .NET | In repo, not yet on NuGet |
+| `Llmdot.Extensions.AI` | `IChatClient` + `AddLlmdot()` DI registration, `BackendFactory` | `Llmdot.Core`, `Llmdot.Metal`, `Llmdot.Vulkan`, `Microsoft.Extensions.AI` | In repo, not yet on NuGet |
+| `Llmdot.Metal` | Metal compute backend (Apple Silicon) | Metal framework at runtime | Experimental: GPU dispatch for norm/softmax/element-wise/F32 matmul; quantized matmul still on CPU |
+| `Llmdot.Vulkan` | Vulkan compute backend (Windows/Linux) | Vulkan loader at runtime | Scaffold: currently delegates all ops to CPU |
+| `Llmdot.Cli` | `llmdot` command-line tool (`info`, `chat`, `complete`) | `Llmdot.Core`, `Llmdot.Extensions.AI` | [On NuGet](https://www.nuget.org/packages/Llmdot.Cli) (0.1.0) |
+| `Llmdot.Multimodal.Vision` *(planned)* | SigLIP2 vision encoder + connector | `Llmdot.Core` | Planned |
 
-The core runtime is the single required dependency. Everything else is additive and opt-in.
+The core runtime is the single required dependency. GPU backends are additive and opt-in; `BackendFactory.CreateBestAvailable()` tries Metal on macOS, then Vulkan, and falls back to the managed CPU backend.
 
 ---
 
@@ -181,14 +226,19 @@ The core runtime is the single required dependency. Everything else is additive 
 llmdot/
 ├── src/
 │   ├── Llmdot.Core/              Core runtime: GGUF loader, graph, CPU backend
-│   └── Llmdot.Extensions.AI/     Microsoft.Extensions.AI integration
+│   ├── Llmdot.Extensions.AI/     Microsoft.Extensions.AI integration
+│   ├── Llmdot.Cli/               llmdot command-line tool
+│   ├── Llmdot.Metal/             Optional Metal compute backend
+│   └── Llmdot.Vulkan/            Optional Vulkan compute backend
 ├── samples/
 │   └── Llmdot.Sample/            Minimal end-to-end example
 ├── tests/
-│   └── Llmdot.Core.Tests/        Unit and integration tests
+│   ├── Llmdot.Core.Tests/        xUnit tests for the core runtime
+│   └── Llmdot.Extensions.AI.Tests/
 ├── benches/
 │   └── Llmdot.Benchmarks/        BenchmarkDotNet performance suite
-└── doc/                          Vision, architecture, roadmap, platform strategy
+├── doc/                          Vision, architecture, roadmap, platform strategy
+└── documentation/                MkDocs source for docs.local-llm.net/llmdot
 ```
 
 Target frameworks: **net8.0**, **net9.0**, **net10.0**. `Nullable` enabled, warnings-as-errors, `LangVersion=13.0`.
@@ -199,17 +249,24 @@ Target frameworks: **net8.0**, **net9.0**, **net10.0**. `Nullable` enabled, warn
 
 **Pre-alpha.** The specification, architecture, and execution template design are stable. Implementation is in active development. Do not use in production yet.
 
-Initial release targets:
+Implemented in the repository:
 
 - [x] Architecture and execution template design
-- [ ] GGUF loader (header, metadata, tensors, tokenizer assets)
-- [ ] `TransformerConfig` resolver across all four templates
-- [ ] CPU reference backend with quantized kernels
-- [ ] LLaMA-like template end-to-end
-- [ ] Token streaming via `IAsyncEnumerable<T>`
-- [ ] `IChatClient` integration
-- [ ] Remaining three execution templates
-- [ ] Optional GPU backends
+- [x] GGUF loader (v2/v3 header, metadata, tensors, tokenizer, embedded chat template)
+- [x] `TransformerConfig` resolver across all four templates
+- [x] Managed CPU backend with quantized kernels (Q4_0, Q8_0, Q2_K–Q6_K, F16/BF16)
+- [x] Execution paths for all four templates, including LFM2 conv blocks and MoE routing
+- [x] Token streaming via `IAsyncEnumerable<T>` (`ChatSession`, `InferenceEngine`)
+- [x] `IChatClient` integration and `AddLlmdot()` DI registration
+- [x] `llmdot` CLI (`info`, `chat`, `complete`)
+
+Still to do:
+
+- [ ] Validate every template end-to-end against reference GGUF models
+- [ ] Finish GPU backends (Metal quantized matmul, Vulkan GPU dispatch)
+- [ ] `LlmModel` facade matching the target API shape
+- [ ] Publish the library packages to NuGet
+- [ ] Multimodal encoders
 
 Track progress in [doc/roadmap.md](doc/roadmap.md).
 
@@ -248,7 +305,7 @@ MIT. See [LICENSE](LICENSE) for details.
 
 ## Part of the local-llm.net stack
 
-**[local-llm.net](https://www.local-llm.net)** builds open-source LLM inference for every language and every device — *LLM inference, everywhere.* This project is one of six:
+**[local-llm.net](https://www.local-llm.net)** builds open-source LLM inference for every language and every device — *LLM inference, everywhere.* This project is one of nine:
 
 | Project | Language | What it does |
 |---|---|---|
@@ -259,7 +316,7 @@ MIT. See [LICENSE](LICENSE) for details.
 | [cllm](https://github.com/local-llm-net/cllm) | C | Bare-metal unikernel — boots straight into inference |
 | [zigllm](https://github.com/local-llm-net/zigllm) | Zig | Learn LLMs by building one, from tensors to text |
 | [clowd](https://github.com/local-llm-net/clowd) | Rust / Tauri | CPU-first desktop AI assistant with document RAG and MCP tools |
-| [rullur](https://github.com/local-llm-net/rullur) | Rust | Transparent inference engine, every step an inspectable micro-op |
+| [rullur](https://rullur.local-llm.net) | Rust | Transparent inference engine, every step an inspectable micro-op |
 | [smid](https://github.com/local-llm-net/smid) | Rust | Compile a known LLM deployment into an immutable .smid bundle |
 
 🌐 [www.local-llm.net](https://www.local-llm.net) · 📚 [docs.local-llm.net](https://docs.local-llm.net) · 🐙 [github.com/local-llm-net](https://github.com/local-llm-net)
