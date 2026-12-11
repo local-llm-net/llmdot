@@ -541,7 +541,7 @@ public sealed class InferenceEngine
         _buffers.MoeAccumulatorBuf.AsSpan(0, hidden).CopyTo(resultBuf);
     }
 
-    private void ApplyNorm(Span<float> input, float[] output, int layer, bool isAttnNorm)
+    private void ApplyNorm(ReadOnlySpan<float> input, float[] output, int layer, bool isAttnNorm)
     {
         var tensors = _tn.ResolveLayer(layer, _cfg);
         var normWeightInfo = isAttnNorm ? tensors.NormWeight : tensors.FfnNormWeight ?? tensors.NormWeight;

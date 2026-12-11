@@ -257,7 +257,7 @@ internal static class VectorMath
         Scale(input, invSum);
     }
 
-    private static float FindMax(Span<float> input, int n, int vecSize)
+    private static float FindMax(ReadOnlySpan<float> input, int n, int vecSize)
     {
         if (n >= vecSize)
         {

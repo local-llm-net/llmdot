@@ -80,7 +80,7 @@ public sealed class Sampler
         }
     }
 
-    private static void FindTopK(Span<float> logits, int k, out int[] indices, out Span<float> values, int length)
+    private static void FindTopK(ReadOnlySpan<float> logits, int k, out int[] indices, out Span<float> values, int length)
     {
         var topIdx = new int[k];
         var topVal = new float[k];
