@@ -141,7 +141,7 @@ public sealed class MetalBackend : IComputeBackend
         }
     }
 
-    private void Run1D(string kernel, Span<(nint buf, uint idx)> buffers, uint count, uint threadsPerGroup = 256)
+    private void Run1D(string kernel, ReadOnlySpan<(nint buf, uint idx)> buffers, uint count, uint threadsPerGroup = 256)
     {
         if (!_gpuAvailable || _metal == null) return;
 
