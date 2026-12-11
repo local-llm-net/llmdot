@@ -37,15 +37,16 @@ When you want the model to continue text without any chat templating, use `Infer
 
 ```csharp
 var engine = new InferenceEngine(model);
-var tokens = model.Tokenizer.Encode("The capital of France is");
 
-if (model.Config.BosTokenId > 0)
-    tokens = [model.Config.BosTokenId, .. tokens];
+// Adds BOS only if the model asks for it; special-token text maps to its token id.
+var tokens = model.Tokenizer.Encode("The capital of France is", addSpecialTokens: true, parseSpecialTokens: true);
 
 var options = new GenerationOptions { MaxTokens = 64 };
 
+// Tokens can end mid-way through a UTF-8 character; the streaming decoder only emits whole characters.
+var decoder = model.Tokenizer.CreateStreamingDecoder();
 await foreach (var tokenId in engine.Generate(tokens, options))
-    Console.Write(model.Tokenizer.Decode([tokenId]));
+    Console.Write(decoder.Append(tokenId));
 ```
 
 ## Multi-turn chat
