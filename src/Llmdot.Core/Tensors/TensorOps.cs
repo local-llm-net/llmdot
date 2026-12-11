@@ -57,24 +57,21 @@ internal static class TensorOps
 
     #region MatMul Dispatch
 
+    // Below this many multiply-adds a matrix-vector product runs on the calling thread; the
+    // per-call scheduling cost of Parallel.For would outweigh the gain.
+    private const long ParallelMatMulMinWork = 1L << 18;
+
     public static void MatMul(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, GgmlType bType, int aCols, int bCols)
     {
         var aRows = result.Length / bCols;
 
         if (aRows == 1)
         {
-            switch (bType)
-            {
-                case GgmlType.Q4_0:
-                    MatMulFusedQ4_0(a, b, result, aCols, bCols);
-                    return;
-                case GgmlType.Q8_0:
-                    MatMulFusedQ8_0(a, b, result, aCols, bCols);
-                    return;
-                case GgmlType.Q6_K:
-                    MatMulFusedQ6_K(a, b, result, aCols, bCols);
-                    return;
-            }
+            if ((long)aCols * bCols >= ParallelMatMulMinWork && Environment.ProcessorCount > 1)
+                MatVecParallel(a, b, result, bType, aCols, bCols);
+            else
+                MatVec(a, b, result, bType, aCols, bCols);
+            return;
         }
 
         float[]? rented = null;
@@ -90,6 +87,71 @@ internal static class TensorOps
                     DequantizeRow(b, tmp, bType, c, aCols);
                     result[r * bCols + c] = DotProduct(aRow, tmp);
                 }
+            }
+        }
+        finally
+        {
+            if (rented is not null)
+                System.Buffers.ArrayPool<float>.Shared.Return(rented);
+        }
+    }
+
+    /// <summary>
+    /// Matrix-vector product with the weight rows split into contiguous chunks processed in parallel.
+    /// Each output element depends only on its own weight row, so results are identical to
+    /// <see cref="MatVec"/>.
+    /// </summary>
+    private static unsafe void MatVecParallel(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, GgmlType bType, int aCols, int bCols)
+    {
+        var rowBytes = (long)TensorSize.ByteCount(bType, (ulong)aCols);
+        var chunks = Math.Min(bCols, Environment.ProcessorCount * 4);
+
+        fixed (float* aPtr = a)
+        fixed (byte* bPtr = b)
+        fixed (float* resultPtr = result)
+        {
+            var aAddress = (nint)aPtr;
+            var bAddress = (nint)bPtr;
+            var resultAddress = (nint)resultPtr;
+
+            Parallel.For(0, chunks, chunk =>
+            {
+                var start = (int)((long)bCols * chunk / chunks);
+                var end = (int)((long)bCols * (chunk + 1) / chunks);
+                var rows = end - start;
+                var input = new ReadOnlySpan<float>((void*)aAddress, aCols);
+                var weights = new ReadOnlySpan<byte>((byte*)bAddress + start * rowBytes, checked((int)(rows * rowBytes)));
+                var output = new Span<float>((float*)resultAddress + start, rows);
+                MatVec(input, weights, output, bType, aCols, rows);
+            });
+        }
+    }
+
+    private static void MatVec(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, GgmlType bType, int aCols, int bCols)
+    {
+        switch (bType)
+        {
+            case GgmlType.Q4_0:
+                MatMulFusedQ4_0(a, b, result, aCols, bCols);
+                return;
+            case GgmlType.Q8_0:
+                MatMulFusedQ8_0(a, b, result, aCols, bCols);
+                return;
+            case GgmlType.Q6_K:
+                MatMulFusedQ6_K(a, b, result, aCols, bCols);
+                return;
+        }
+
+        float[]? rented = null;
+        Span<float> tmp = aCols <= 4096 ? stackalloc float[aCols] : (rented = System.Buffers.ArrayPool<float>.Shared.Rent(aCols));
+        tmp = tmp[..aCols];
+
+        try
+        {
+            for (var c = 0; c < bCols; c++)
+            {
+                DequantizeRow(b, tmp, bType, c, aCols);
+                result[c] = DotProduct(a, tmp);
             }
         }
         finally

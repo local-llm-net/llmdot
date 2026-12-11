@@ -30,6 +30,7 @@ public sealed class InferenceEngine
     private InferenceBuffers _buffers;
     private ConvStateCache? _convCache;
     private readonly Dictionary<string, float[]> _convWeightCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ResolvedLayerTensors?[] _layerTensors;
 
     /// <summary>
     /// Creates an inference engine using the CPU backend.
@@ -51,6 +52,7 @@ public sealed class InferenceEngine
         _kvCache = new KvCache(_cfg.LayerCount, _cfg.KvDim, _cfg.ContextLength);
         _convCache = _cfg.HasConvLayers ? new ConvStateCache(_cfg.LayerCount, _cfg.HiddenSize, _cfg.ConvKernelSize) : null;
         _ropeFreqs = PrecomputeRopeFrequencies(_cfg);
+        _layerTensors = new ResolvedLayerTensors?[_cfg.LayerCount];
         _moeRouter = _cfg.ExpertCount > 0 ? new MoeRouter(backend) : null;
     }
 
@@ -232,7 +234,7 @@ public sealed class InferenceEngine
     private void ProcessConvLayer(int layer, int position, float[] hiddenState, KvCache kvCache, InferenceBuffers buf)
     {
         var hs = hiddenState.AsSpan(0, _cfg.HiddenSize);
-        var layerTensors = _tn.ResolveLayer(layer, _cfg);
+        var layerTensors = LayerTensors(layer);
 
         ApplyNorm(hs, buf.NormBuf, layer, isAttnNorm: true);
 
@@ -326,7 +328,7 @@ public sealed class InferenceEngine
         var k = buf.KBuf.AsSpan(0, layerKvDim);
         var v = buf.VBuf.AsSpan(0, layerKvDim);
 
-        var layerTensors = _tn.ResolveLayer(layer, _cfg);
+        var layerTensors = LayerTensors(layer);
 
         if (_cfg.QkvLayout == QkvLayout.Fused && layerTensors.FusedQkvWeight is not null)
         {
@@ -461,6 +463,10 @@ public sealed class InferenceEngine
         projected.CopyTo(buf.AttnResultBuf.AsSpan(0, hidden));
     }
 
+    // Tensor names never change for a loaded model; resolve each layer once instead of on every token.
+    private ResolvedLayerTensors LayerTensors(int layer) =>
+        _layerTensors[layer] ??= _tn.ResolveLayer(layer, _cfg);
+
     private void ApplyRoPE(Span<float> head, int position)
     {
         if (_cfg.RopeType == RopeType.Normal)
@@ -479,7 +485,7 @@ public sealed class InferenceEngine
 
     private void FfnForward(int layer, ReadOnlySpan<float> input, float[] ffnBuf, float[] resultBuf)
     {
-        var layerTensors = _tn.ResolveLayer(layer, _cfg);
+        var layerTensors = LayerTensors(layer);
         var hidden = _cfg.HiddenSize;
 
         if (_cfg.FfnType == FfnType.SwiGLU || _cfg.FfnType == FfnType.GeGLU)
@@ -526,7 +532,7 @@ public sealed class InferenceEngine
         var expertCount = _cfg.ExpertCount;
 
         // Get MoE gate tensor
-        var layerTensors = _tn.ResolveLayer(layer, _cfg);
+        var layerTensors = LayerTensors(layer);
         var gateTensor = _model.GetTensor(layerTensors.MoeGateWeight!.Name);
 
         // Route
@@ -576,7 +582,7 @@ public sealed class InferenceEngine
 
     private void ApplyNorm(ReadOnlySpan<float> input, float[] output, int layer, bool isAttnNorm)
     {
-        var tensors = _tn.ResolveLayer(layer, _cfg);
+        var tensors = LayerTensors(layer);
         var normWeightInfo = isAttnNorm ? tensors.NormWeight : tensors.FfnNormWeight ?? tensors.NormWeight;
         var weights = _model.GetDequantizedWeights(normWeightInfo.Name);
 
@@ -596,7 +602,7 @@ public sealed class InferenceEngine
 
     private void ApplyPostNorm(Span<float> hiddenState, float[] tempBuf, int layer, bool isAttnPostNorm)
     {
-        var tensors = _tn.ResolveLayer(layer, _cfg);
+        var tensors = LayerTensors(layer);
         var postNormInfo = isAttnPostNorm ? tensors.PostAttentionNormWeight : tensors.PostFfnNormWeight;
         if (postNormInfo is null) return;
 
