@@ -129,6 +129,12 @@ internal static class TensorOps
 
     private static void MatVec(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, GgmlType bType, int aCols, int bCols)
     {
+        if (MatVecAvx2.IsSupported && MatVecAvx2.Handles(bType))
+        {
+            MatVecAvx2.MatVec(a, b, result, bType, aCols, bCols);
+            return;
+        }
+
         switch (bType)
         {
             case GgmlType.Q4_0:
