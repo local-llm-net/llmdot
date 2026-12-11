@@ -135,7 +135,9 @@ All supported architectures collapse into **four execution templates**. Within e
 
 Multimodal variants (vision-language via SigLIP2, speech via FastConformer/Mimi) are planned as modality encoders on top of the base LLM backbone, leaving the core runtime unchanged. They are not implemented yet.
 
-Quantization formats: Q4_0, Q8_0, K-quants (Q2_K–Q6_K), F16, BF16 and F32. GGUF v2 and v3 files are accepted.
+Quantization formats: Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, K-quants (Q2_K–Q6_K), F16, BF16 and F32. GGUF v2 and v3 files are accepted.
+
+Tokenizers: byte-level BPE (`tokenizer.ggml.model = gpt2`, e.g. Qwen2, Llama 3) and SentencePiece (`llama`, e.g. Llama 2, TinyLlama, Mistral), producing the same token ids as llama.cpp.
 
 See [doc/model-architectures.md](doc/model-architectures.md) for the full reference.
 
@@ -254,15 +256,17 @@ Implemented in the repository:
 - [x] Architecture and execution template design
 - [x] GGUF loader (v2/v3 header, metadata, tensors, tokenizer, embedded chat template)
 - [x] `TransformerConfig` resolver across all four templates
-- [x] Managed CPU backend with quantized kernels (Q4_0, Q8_0, Q2_K–Q6_K, F16/BF16)
+- [x] Managed CPU backend with quantized kernels (Q4_0, Q5_0, Q8_0, Q2_K–Q6_K, F16/BF16), multi-threaded, with AVX2 fast paths
 - [x] Execution paths for all four templates, including LFM2 conv blocks and MoE routing
 - [x] Token streaming via `IAsyncEnumerable<T>` (`ChatSession`, `InferenceEngine`)
 - [x] `IChatClient` integration and `AddLlmdot()` DI registration
 - [x] `llmdot` CLI (`info`, `chat`, `complete`)
+- [x] Tokenizer matching llama.cpp token ids for byte-level BPE and SentencePiece vocabularies
+- [x] LLaMA-like template validated against llama.cpp greedy output on Qwen2.5-0.5B-Instruct (`qwen2`) and TinyLlama-1.1B (`llama`)
 
 Still to do:
 
-- [ ] Validate every template end-to-end against reference GGUF models
+- [ ] Validate the GPT-NeoX-like, Gemma-like and LFM2-like templates end-to-end against reference GGUF models
 - [ ] Finish GPU backends (Metal quantized matmul, Vulkan GPU dispatch)
 - [ ] `LlmModel` facade matching the target API shape
 - [ ] Publish the library packages to NuGet

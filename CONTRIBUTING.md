@@ -35,6 +35,7 @@ Smaller, well-described PRs are merged faster than large multi-purpose ones.
 
 - Add tests for new behavior when there's a reasonable place to put them.
 - Update tests that the change breaks rather than deleting them; if behavior is genuinely deprecated, document why in the PR.
+- Tests that need real model files are skipped by default. Set `LLMDOT_TEST_GGUF` to one or more GGUF paths (separated by the platform path separator) to run them, e.g. `LLMDOT_TEST_GGUF=/models/qwen2.5-0.5b-instruct-q4_k_m.gguf dotnet test`.
 
 ## Documentation
 
