@@ -74,18 +74,6 @@ internal static class TensorOps
                 case GgmlType.Q6_K:
                     MatMulFusedQ6_K(a, b, result, aCols, bCols);
                     return;
-                case GgmlType.Q4_K:
-                    MatMulFusedQ4_K(a, b, result, aCols, bCols);
-                    return;
-                case GgmlType.Q2_K:
-                    MatMulFusedQ2_K(a, b, result, aCols, bCols);
-                    return;
-                case GgmlType.Q3_K:
-                    MatMulFusedQ3_K(a, b, result, aCols, bCols);
-                    return;
-                case GgmlType.Q5_K:
-                    MatMulFusedQ5_K(a, b, result, aCols, bCols);
-                    return;
             }
         }
 
@@ -283,150 +271,6 @@ internal static class TensorOps
         {
             if (rentedBuf is not null)
                 System.Buffers.ArrayPool<float>.Shared.Return(rentedBuf);
-        }
-    }
-
-    #endregion
-
-    #region Q2_K/Q3_K/Q4_K/Q5_K Fused MatMul (New)
-
-    private static void MatMulFusedQ2_K(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, int aCols, int bCols)
-    {
-        const int qk = 256;
-        const int blockSizeBytes = 84;
-        var numBlocks = aCols / qk;
-
-        for (var c = 0; c < bCols; c++)
-        {
-            var rowOffset = (long)c * numBlocks * blockSizeBytes;
-            var dot = 0f;
-
-            for (var blk = 0; blk < numBlocks; blk++)
-            {
-                var off = (int)(rowOffset + blk * blockSizeBytes);
-                var d = HalfHelper.HalfToFloat(b, off);
-                var dmin = HalfHelper.HalfToFloat(b, off + 2);
-                var baseIdx = blk * qk;
-
-                for (var i = 0; i < qk; i++)
-                {
-                    var g = i / 64;
-                    var local = i % 64;
-                    var sub = local / 16;
-
-                    var scIdx = g * 4 + sub;
-                    var sc = b[off + 4 + scIdx * 2] & 0x0F;
-                    var mi = b[off + 4 + scIdx * 2 + 1] & 0x0F;
-
-                    var q = (b[off + 20 + i / 4] >> ((i % 4) * 2)) & 0x3;
-
-                    dot += a[baseIdx + i] * (d * sc * (q - 0.5f) - dmin * mi);
-                }
-            }
-
-            result[c] = dot;
-        }
-    }
-
-    private static void MatMulFusedQ3_K(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, int aCols, int bCols)
-    {
-        const int qk = 256;
-        const int blockSizeBytes = 110;
-        var numBlocks = aCols / qk;
-
-        for (var c = 0; c < bCols; c++)
-        {
-            var rowOffset = (long)c * numBlocks * blockSizeBytes;
-            var dot = 0f;
-
-            for (var blk = 0; blk < numBlocks; blk++)
-            {
-                var off = (int)(rowOffset + blk * blockSizeBytes);
-                var d = HalfHelper.HalfToFloat(b, off);
-                var baseIdx = blk * qk;
-
-                for (var i = 0; i < qk; i++)
-                {
-                    var g = i / 16;
-                    var sc = Extract6Bit(b, off + 4, g * 6);
-                    var q = (b[off + 48 + i / 4] >> ((i % 4) * 2)) & 0x3;
-                    var m = (b[off + 16 + i / 8] >> (i % 8)) & 0x1;
-                    var value = q - (m << 2);
-
-                    dot += a[baseIdx + i] * d * sc * value;
-                }
-            }
-
-            result[c] = dot;
-        }
-    }
-
-    private static void MatMulFusedQ4_K(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, int aCols, int bCols)
-    {
-        const int qk = 256;
-        const int blockSizeBytes = 144;
-        var numBlocks = aCols / qk;
-
-        for (var c = 0; c < bCols; c++)
-        {
-            var rowOffset = (long)c * numBlocks * blockSizeBytes;
-            var dot = 0f;
-
-            for (var blk = 0; blk < numBlocks; blk++)
-            {
-                var off = (int)(rowOffset + blk * blockSizeBytes);
-                var d = HalfHelper.HalfToFloat(b, off);
-                var dmin = HalfHelper.HalfToFloat(b, off + 2);
-                var baseIdx = blk * qk;
-
-                for (var i = 0; i < qk; i++)
-                {
-                    var g = i / 32;
-                    var sc = Extract6Bit(b, off + 4, g * 12);
-                    var mi = Extract6Bit(b, off + 4, g * 12 + 6);
-                    var q = (b[off + 16 + i / 2] >> ((i % 2) * 4)) & 0xF;
-
-                    dot += a[baseIdx + i] * (d * sc * (q - 8) - dmin * mi);
-                }
-            }
-
-            result[c] = dot;
-        }
-    }
-
-    private static void MatMulFusedQ5_K(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, int aCols, int bCols)
-    {
-        const int qk = 256;
-        const int blockSizeBytes = 176;
-        var numBlocks = aCols / qk;
-
-        for (var c = 0; c < bCols; c++)
-        {
-            var rowOffset = (long)c * numBlocks * blockSizeBytes;
-            var dot = 0f;
-
-            for (var blk = 0; blk < numBlocks; blk++)
-            {
-                var off = (int)(rowOffset + blk * blockSizeBytes);
-                var d = HalfHelper.HalfToFloat(b, off);
-                var dmin = HalfHelper.HalfToFloat(b, off + 2);
-                var baseIdx = blk * qk;
-
-                for (var i = 0; i < qk; i++)
-                {
-                    var g = i / 32;
-                    var sc = Extract6Bit(b, off + 4, g * 12);
-                    var mi = Extract6Bit(b, off + 4, g * 12 + 6);
-
-                    var qLow = (b[off + 48 + i / 2] >> ((i % 2) * 4)) & 0xF;
-                    var qHigh = (b[off + 16 + i / 8] >> (i % 8)) & 0x1;
-                    var q5 = qLow + (qHigh << 4);
-
-                    dot += a[baseIdx + i] * (d * sc * (q5 - 16) - dmin * mi);
-                }
-            }
-
-            result[c] = dot;
         }
     }
 
@@ -778,8 +622,6 @@ internal static class TensorOps
         }
     }
 
-    private static int Extract6Bit(ReadOnlySpan<byte> src, int baseOffset, int bitOffset)
-        => Dequantize.DequantizeK.Extract6Bit(src, baseOffset, bitOffset);
 
     #endregion
 }
