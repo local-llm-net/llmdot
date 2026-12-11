@@ -30,33 +30,116 @@ public class BpeTokenizerTests
     }
 
     [Fact]
-    public void Encode_Decode_Roundtrip()
+    public void FromGguf_ReadsVocabularyTypeAndSpecialTokenSettings()
     {
-        var tokens = new[] { "<unk>", "▁hello", "▁world", "▁", "h", "e", "l", "o", "▁w", "r", "d" };
-        var scores = new float[] { 0f, -1f, -2f, -3f, -4f, -5f, -6f, -7f, -8f, -9f, -10f };
-        var merges = new[] { "▁ h", "▁hello ▁world" };
+        var tokens = ByteTokens().Concat(["Ġh", "<|endoftext|>", "<|im_start|>", "<|im_end|>"]).ToArray();
+        var types = tokens.Select((_, i) => i >= 257 ? 3 : 1).Cast<object>().ToArray();
+        var metadata = new GgufMetadata(new Dictionary<string, GgufMetadataValue>
+        {
+            ["tokenizer.ggml.model"] = new() { Type = GgufValueType.String, Value = "gpt2" },
+            ["tokenizer.ggml.pre"] = new() { Type = GgufValueType.String, Value = "qwen2" },
+            ["tokenizer.ggml.tokens"] = new() { Type = GgufValueType.Array, Value = tokens.Cast<object>().ToArray() },
+            ["tokenizer.ggml.token_type"] = new() { Type = GgufValueType.Array, Value = types },
+            ["tokenizer.ggml.merges"] = new() { Type = GgufValueType.Array, Value = new object[] { "Ġ h" } },
+            ["tokenizer.ggml.bos_token_id"] = new() { Type = GgufValueType.UInt32, Value = 257u },
+            ["tokenizer.ggml.eos_token_id"] = new() { Type = GgufValueType.UInt32, Value = 259u },
+            ["tokenizer.ggml.add_bos_token"] = new() { Type = GgufValueType.Bool, Value = false },
+        });
 
-        var tokenizer = new BpeTokenizer(tokens, scores, merges, bosTokenId: 0, eosTokenId: 0);
+        var tokenizer = BpeTokenizer.FromGguf(metadata);
 
-        var encoded = tokenizer.Encode("▁hello");
-        Assert.NotEmpty(encoded);
-        Assert.Equal(1, encoded[0]);
-
-        var decoded = tokenizer.Decode(encoded);
-        Assert.Equal("▁hello", decoded);
+        Assert.Equal(260, tokenizer.VocabSize);
+        Assert.False(tokenizer.AddBosToken);
+        Assert.Equal(new[] { 258, 256, 259 }, tokenizer.Encode("<|im_start|> h<|im_end|>", addSpecialTokens: true, parseSpecialTokens: true));
+        Assert.True(tokenizer.IsEndOfGeneration(259));
+        Assert.True(tokenizer.IsEndOfGeneration(257)); // <|endoftext|>
+        Assert.False(tokenizer.IsEndOfGeneration(258));
     }
 
     [Fact]
-    public void Decode_SingleToken()
+    public void Encode_MergesByRank_WithinPreTokenizedWords()
     {
-        var tokens = new[] { "<unk>", "▁hello", "▁world" };
-        var scores = new float[] { 0f, -1f, -2f };
-        var merges = Array.Empty<string>();
+        var tokenizer = CreateBpe(["h e", "l l", "he ll", "hell o", "Ġ w", "o r", "l d", "Ġw or", "Ġwor ld"]);
 
-        var tokenizer = new BpeTokenizer(tokens, scores, merges, bosTokenId: 0, eosTokenId: 0);
+        var ids = tokenizer.Encode("hello world");
 
-        var decoded = tokenizer.Decode(1);
-        Assert.Equal("▁hello", decoded);
+        Assert.Equal(new[] { "hello", " world" }, Pieces(tokenizer, ids));
+        Assert.Equal("hello world", tokenizer.Decode(ids));
+    }
+
+    [Theory]
+    [InlineData(new[] { "a b", "b c" }, new[] { "ab", "c" })]
+    [InlineData(new[] { "b c", "a b" }, new[] { "a", "bc" })]
+    public void Encode_LowestRankMergeWins(string[] merges, string[] expected)
+    {
+        var tokenizer = CreateBpe(merges);
+
+        Assert.Equal(expected, Pieces(tokenizer, tokenizer.Encode("abc")));
+    }
+
+    [Fact]
+    public void Encode_DoesNotMergeAcrossWordBoundaries()
+    {
+        // "o" and " w" are separate pre-tokenizer words, so the "o Ġ" merge must not apply.
+        var tokenizer = CreateBpe(["o Ġ", "Ġ w"]);
+
+        Assert.Equal(new[] { "o", " w" }, Pieces(tokenizer, tokenizer.Encode("o w")));
+    }
+
+    [Fact]
+    public void Encode_MultiByteCharacters_UseByteLevelSymbols()
+    {
+        var tokenizer = CreateBpe([]);
+
+        var ids = tokenizer.Encode("é");
+
+        Assert.Equal(new[] { 0xC3, 0xA9 }, ids);
+        Assert.Equal("é", tokenizer.Decode(ids));
+    }
+
+    [Theory]
+    [InlineData("plain ASCII text")]
+    [InlineData("  leading, trailing and   multiple spaces  ")]
+    [InlineData("tabs\tand\nnewlines\r\n\n")]
+    [InlineData("digits 1234567890 and 3.14")]
+    [InlineData("emoji 🍕🎉 👨‍👩‍👧 and CJK 你好，世界 and Ελληνικά")]
+    [InlineData("code: if (x) { return y[i] * 2; } // done")]
+    public void DecodeEncode_RoundTrips(string text)
+    {
+        var tokenizer = CreateBpe(["Ġ t", "e x", "ex t", "Ġt ext"]);
+
+        Assert.Equal(text, tokenizer.Decode(tokenizer.Encode(text)));
+    }
+
+    [Fact]
+    public void Encode_SplitsSpecialTokens_WhenParsingSpecialTokens()
+    {
+        var tokenizer = CreateBpe(["Ġ h"], specials: ["<|im_start|>", "<|im_end|>"]);
+        var imStart = tokenizer.VocabSize - 2;
+        var imEnd = tokenizer.VocabSize - 1;
+
+        var ids = tokenizer.Encode("<|im_start|>user\n h<|im_end|>");
+
+        Assert.Equal(imStart, ids[0]);
+        Assert.Equal(imEnd, ids[^1]);
+        Assert.Equal("<|im_start|>user\n h<|im_end|>", tokenizer.Decode(ids));
+
+        var literal = tokenizer.Encode("<|im_start|>", addSpecialTokens: false, parseSpecialTokens: false);
+        Assert.DoesNotContain(imStart, literal);
+        Assert.Equal("<|im_start|>", tokenizer.Decode(literal));
+    }
+
+    [Fact]
+    public void StreamingDecoder_HoldsBackIncompleteUtf8()
+    {
+        var tokenizer = CreateBpe([]);
+        var ids = tokenizer.Encode("€!"); // three bytes for €, then '!'
+        var decoder = tokenizer.CreateStreamingDecoder();
+
+        var pieces = ids.Select(decoder.Append).ToList();
+
+        Assert.Equal(new[] { "", "", "€", "!" }, pieces);
+        Assert.Equal(string.Empty, decoder.Flush());
     }
 
     [Fact]
@@ -83,6 +166,42 @@ public class BpeTokenizerTests
         var encoded = tokenizer.Encode("");
 
         Assert.Empty(encoded);
+    }
+
+    private static string[] Pieces(BpeTokenizer tokenizer, int[] ids) => ids.Select(tokenizer.Decode).ToArray();
+
+    private static IEnumerable<string> ByteTokens() =>
+        Enumerable.Range(0, 256).Select(b => ByteLevelEncoding.ToChar((byte)b).ToString());
+
+    /// <summary>
+    /// Byte-level BPE vocabulary: the 256 byte symbols (id = byte value), then one token per merge
+    /// result in merge order, then the given control tokens.
+    /// </summary>
+    private static BpeTokenizer CreateBpe(string[] merges, string[]? specials = null)
+    {
+        var tokens = ByteTokens().ToList();
+        foreach (var merge in merges)
+        {
+            var merged = merge.Replace(" ", "", StringComparison.Ordinal);
+            if (!tokens.Contains(merged))
+                tokens.Add(merged);
+        }
+
+        var types = Enumerable.Repeat(1, tokens.Count).ToList();
+        foreach (var special in specials ?? [])
+        {
+            tokens.Add(special);
+            types.Add(3);
+        }
+
+        return new BpeTokenizer(new TokenizerData
+        {
+            Model = TokenizerModel.BytePairEncoding,
+            PreTokenizer = PreTokenizerKind.Qwen2,
+            Tokens = tokens.ToArray(),
+            TokenTypes = types.ToArray(),
+            Merges = merges,
+        });
     }
 
     private static void WriteGguf(Stream stream, (string key, GgufValueType type, object value)[] metadata)
