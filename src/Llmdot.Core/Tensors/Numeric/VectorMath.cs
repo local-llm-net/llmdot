@@ -134,28 +134,28 @@ internal static class VectorMath
         }
     }
 
+    /// <summary>
+    /// Vectorized <c>exp(x)</c> accurate to a few ULP (Cephes <c>expf</c>: range reduction by ln 2 and a
+    /// degree-5 minimax polynomial). Underflows to 0 below -87.3 and overflows to +inf above 88.4.
+    /// </summary>
     private static Vector<float> ExpApproxVector(Vector<float> x)
     {
-        var vLog2E = new Vector<float>(1.4426950408889634f);
-        var vHalf = new Vector<float>(0.5f);
-        var vOne = Vector<float>.One;
-        var vLn2Hi = new Vector<float>(0.693145751953125f);
-        var vLn2Lo = new Vector<float>(1.42860677e-6f);
-
         var clamped = Vector.Min(Vector.Max(x, new Vector<float>(-87.3f)), new Vector<float>(88.4f));
 
-        var k = Vector.ConvertToInt32(clamped * vLog2E + vHalf);
+        // n = round(x / ln2); r = x - n*ln2 (ln2 split in two parts for precision), |r| <= ln2/2.
+        var n = Vector.Floor(clamped * new Vector<float>(1.44269504088896341f) + new Vector<float>(0.5f));
+        var r = clamped - n * new Vector<float>(0.693359375f) - n * new Vector<float>(-2.12194440e-4f);
 
-        var kFlt = Vector.ConvertToSingle(k);
-        var y = clamped - kFlt * vLn2Hi - kFlt * vLn2Lo;
-        var c = y * y * vHalf;
-        var pade = vOne + y + c + c * y * new Vector<float>(0.3333333f) + c * y * y * new Vector<float>(0.2f);
+        var p = new Vector<float>(1.9875691500e-4f);
+        p = p * r + new Vector<float>(1.3981999507e-3f);
+        p = p * r + new Vector<float>(8.3334519073e-3f);
+        p = p * r + new Vector<float>(4.1665795894e-2f);
+        p = p * r + new Vector<float>(1.6666665459e-1f);
+        p = p * r + new Vector<float>(5.0000001201e-1f);
+        p = p * (r * r) + r + Vector<float>.One;
 
-        var v127 = new Vector<int>(127);
-        var scaleBitPattern = Vector.ShiftLeft(k + v127, 23);
-        var scale = Vector.AsVectorSingle(scaleBitPattern);
-
-        var result = pade * scale;
+        var scaleBitPattern = Vector.ShiftLeft(Vector.ConvertToInt32(n) + new Vector<int>(127), 23);
+        var result = p * Vector.AsVectorSingle(scaleBitPattern);
 
         var underflow = Vector.LessThan(x, new Vector<float>(-87.3f));
         var overflow = Vector.GreaterThan(x, new Vector<float>(88.4f));
@@ -182,7 +182,7 @@ internal static class VectorMath
         for (; i <= n - vecSize; i += vecSize)
         {
             var vx = new Vector<float>(input.Slice(i, vecSize));
-            var vTanh = TanhApproxVector(vx * vCoeff * (vOne + vCoeff3 * vx * vx * vx));
+            var vTanh = TanhApproxVector(vCoeff * (vx + vCoeff3 * vx * vx * vx));
             (v05 * vx * (vOne + vTanh)).CopyTo(result.Slice(i, vecSize));
         }
 
@@ -193,19 +193,12 @@ internal static class VectorMath
         }
     }
 
+    /// <summary>Vectorized <c>tanh(x) = sign(x) * (1 - 2 / (exp(2|x|) + 1))</c>.</summary>
     private static Vector<float> TanhApproxVector(Vector<float> x)
     {
-        var v27 = new Vector<float>(27f);
-        var v9 = new Vector<float>(9f);
-        var vOne = Vector<float>.One;
-        var vNegOne = new Vector<float>(-1f);
-
-        var x2 = x * x;
-        var approx = x * (v27 + x2) / (v27 + v9 * x2);
-
-        var large = Vector.GreaterThan(Vector.Abs(x), new Vector<float>(4f));
-        var sign = Vector.ConditionalSelect(Vector.GreaterThan(x, Vector<float>.Zero), vOne, vNegOne);
-        return Vector.ConditionalSelect(large, sign, approx);
+        var e = ExpApproxVector(Vector.Abs(x) * new Vector<float>(2f));
+        var magnitude = Vector<float>.One - new Vector<float>(2f) / (e + Vector<float>.One);
+        return Vector.ConditionalSelect(Vector.LessThan(x, Vector<float>.Zero), -magnitude, magnitude);
     }
 
     #endregion
