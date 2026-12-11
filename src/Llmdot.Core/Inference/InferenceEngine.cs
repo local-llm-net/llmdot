@@ -108,6 +108,7 @@ public sealed class InferenceEngine
         var generatedText = new System.Text.StringBuilder();
         var recentTokens = new List<int>(promptTokens);
         var repeatWindowSize = options.Sampling.RepeatPenaltyWindowSize;
+        _sampler.BeginGeneration(options.Sampling.Seed);
 
         while (generated < options.MaxTokens && !cancellationToken.IsCancellationRequested)
         {

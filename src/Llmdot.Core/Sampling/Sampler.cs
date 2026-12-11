@@ -11,11 +11,18 @@ namespace Llmdot.Sampling;
 public sealed class Sampler
 {
     private readonly IComputeBackend _backend;
+    private Random _rng = Random.Shared;
 
     public Sampler(IComputeBackend backend)
     {
         _backend = backend;
     }
+
+    /// <summary>
+    /// Starts a new generation. A non-negative <paramref name="seed"/> gives a
+    /// reproducible token sequence; a negative seed uses a shared random source.
+    /// </summary>
+    public void BeginGeneration(int seed) => _rng = seed >= 0 ? new Random(seed) : Random.Shared;
 
     /// <summary>
     /// Samples a single token from the logits using the given sampling options
@@ -38,7 +45,7 @@ public sealed class Sampler
             var k = Math.Min(options.TopK, length);
             FindTopK(scaled, k, out var topIndices, out var topValues, length);
             _backend.Softmax(topValues);
-            return topIndices[SampleFromProbabilities(topValues, options.Seed)];
+            return topIndices[SampleFromProbabilities(topValues)];
         }
 
         _backend.Softmax(scaled);
@@ -54,11 +61,11 @@ public sealed class Sampler
                 var sum = 0f;
                 for (var i = 0; i < nucleusSize; i++) sum += nucleusScaled[i];
                 _backend.Scale(nucleusScaled, 1f / sum);
-                return topPIndices[SampleFromProbabilities(nucleusScaled, options.Seed)];
+                return topPIndices[SampleFromProbabilities(nucleusScaled)];
             }
         }
 
-        return SampleFromProbabilities(scaled, options.Seed);
+        return SampleFromProbabilities(scaled);
     }
 
     private static void ApplyRepeatPenalty(Span<float> logits, SamplingOptions options, List<int> recentTokens)
@@ -155,10 +162,9 @@ public sealed class Sampler
         return count;
     }
 
-    private static int SampleFromProbabilities(ReadOnlySpan<float> probabilities, int seed)
+    private int SampleFromProbabilities(ReadOnlySpan<float> probabilities)
     {
-        var rng = seed >= 0 ? new Random(seed) : Random.Shared;
-        var r = rng.NextSingle();
+        var r = _rng.NextSingle();
         var cumulative = 0f;
         for (var i = 0; i < probabilities.Length; i++)
         {
