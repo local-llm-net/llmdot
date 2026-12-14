@@ -41,7 +41,7 @@ public sealed class InferenceEngine
 }
 ```
 
-`Generate` yields token IDs. Decode with `model.Tokenizer.Decode(...)`.
+`Generate` yields token IDs and stops at an end-of-generation token (EOS, `<|im_end|>`, ...), which is not yielded. Encode prompts with `model.Tokenizer.Encode(text, addSpecialTokens: true, parseSpecialTokens: true)` and decode streamed tokens with `model.Tokenizer.CreateStreamingDecoder()`; `model.Tokenizer.Decode(ids)` decodes a complete sequence.
 
 ### `ChatSession`
 

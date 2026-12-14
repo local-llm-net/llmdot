@@ -30,6 +30,7 @@ public sealed class InferenceEngine
     private InferenceBuffers _buffers;
     private ConvStateCache? _convCache;
     private readonly Dictionary<string, float[]> _convWeightCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ResolvedLayerTensors?[] _layerTensors;
 
     /// <summary>
     /// Creates an inference engine using the CPU backend.
@@ -51,6 +52,7 @@ public sealed class InferenceEngine
         _kvCache = new KvCache(_cfg.LayerCount, _cfg.KvDim, _cfg.ContextLength);
         _convCache = _cfg.HasConvLayers ? new ConvStateCache(_cfg.LayerCount, _cfg.HiddenSize, _cfg.ConvKernelSize) : null;
         _ropeFreqs = PrecomputeRopeFrequencies(_cfg);
+        _layerTensors = new ResolvedLayerTensors?[_cfg.LayerCount];
         _moeRouter = _cfg.ExpertCount > 0 ? new MoeRouter(backend) : null;
     }
 
@@ -71,6 +73,12 @@ public sealed class InferenceEngine
         return freqs;
     }
 
+    /// <summary>
+    /// Runs the prompt through the model and yields sampled tokens. Generation ends after
+    /// <see cref="GenerationOptions.MaxTokens"/> tokens, when a stop sequence appears, when the context
+    /// is full, or when the model produces an end-of-generation token (EOS, end-of-turn), which is not
+    /// yielded.
+    /// </summary>
     public async IAsyncEnumerable<int> Generate(
         int[] promptTokens,
         GenerationOptions options,
@@ -96,9 +104,11 @@ public sealed class InferenceEngine
 
         var generated = 0;
         var stopSequences = options.StopSequences;
+        var stopDecoder = stopSequences is { Length: > 0 } ? _tokenizer.CreateStreamingDecoder() : null;
         var generatedText = new System.Text.StringBuilder();
         var recentTokens = new List<int>(promptTokens);
         var repeatWindowSize = options.Sampling.RepeatPenaltyWindowSize;
+        _sampler.BeginGeneration(options.Sampling.Seed);
 
         while (generated < options.MaxTokens && !cancellationToken.IsCancellationRequested)
         {
@@ -106,17 +116,17 @@ public sealed class InferenceEngine
                 _backend.Softcap(logits, _cfg.FinalLogitSoftcap.Value);
 
             var nextToken = _sampler.Sample(logits, options.Sampling, _buffers.SamplingBuf, _buffers.SamplingIdxBuf, recentTokens);
+            if (_tokenizer.IsEndOfGeneration(nextToken))
+                yield break;
+
             recentTokens.Add(nextToken);
             if (recentTokens.Count > repeatWindowSize + 1)
                 recentTokens.RemoveRange(0, recentTokens.Count - repeatWindowSize - 1);
             yield return nextToken;
 
-            if (nextToken == _cfg.EosTokenId)
-                yield break;
-
-            if (stopSequences is { Length: > 0 })
+            if (stopDecoder is not null)
             {
-                generatedText.Append(_tokenizer.Decode(nextToken));
+                generatedText.Append(stopDecoder.Append(nextToken));
                 var text = generatedText.ToString();
                 foreach (var stop in stopSequences)
                 {
@@ -125,9 +135,12 @@ public sealed class InferenceEngine
                 }
             }
 
+            generated++;
+            if (generated >= options.MaxTokens || _kvCache.CurrentPosition >= _cfg.ContextLength)
+                yield break;
+
             logits = ProcessToken(nextToken, _kvCache.CurrentPosition, _kvCache, _buffers);
             _kvCache.Advance();
-            generated++;
         }
     }
 
@@ -222,7 +235,7 @@ public sealed class InferenceEngine
     private void ProcessConvLayer(int layer, int position, float[] hiddenState, KvCache kvCache, InferenceBuffers buf)
     {
         var hs = hiddenState.AsSpan(0, _cfg.HiddenSize);
-        var layerTensors = _tn.ResolveLayer(layer, _cfg);
+        var layerTensors = LayerTensors(layer);
 
         ApplyNorm(hs, buf.NormBuf, layer, isAttnNorm: true);
 
@@ -316,7 +329,7 @@ public sealed class InferenceEngine
         var k = buf.KBuf.AsSpan(0, layerKvDim);
         var v = buf.VBuf.AsSpan(0, layerKvDim);
 
-        var layerTensors = _tn.ResolveLayer(layer, _cfg);
+        var layerTensors = LayerTensors(layer);
 
         if (_cfg.QkvLayout == QkvLayout.Fused && layerTensors.FusedQkvWeight is not null)
         {
@@ -326,6 +339,7 @@ public sealed class InferenceEngine
                 ? buf.FfnBuf.AsSpan(0, fusedCols)
                 : new float[fusedCols];
             MatMulFromTensor(input, fusedTensor, fusedBuf, fusedCols);
+            AddBias(fusedBuf, layerTensors.FusedQkvBias);
             fusedBuf[..qDim].CopyTo(q);
             fusedBuf[qDim..(qDim + layerKvDim)].CopyTo(k);
             fusedBuf[(qDim + layerKvDim)..].CopyTo(v);
@@ -337,18 +351,21 @@ public sealed class InferenceEngine
                 var qTensor = _model.GetTensor(layerTensors.Q.Name);
                 var qCols = (int)(qTensor.ElementCount / (ulong)hidden);
                 MatMulFromTensor(input, qTensor, q, qCols);
+                AddBias(q, layerTensors.QBias);
             }
             if (layerTensors.K is not null)
             {
                 var kTensor = _model.GetTensor(layerTensors.K.Name);
                 var kCols = (int)(kTensor.ElementCount / (ulong)hidden);
                 MatMulFromTensor(input, kTensor, k, kCols);
+                AddBias(k, layerTensors.KBias);
             }
             if (layerTensors.V is not null)
             {
                 var vTensor = _model.GetTensor(layerTensors.V.Name);
                 var vCols = (int)(vTensor.ElementCount / (ulong)hidden);
                 MatMulFromTensor(input, vTensor, v, vCols);
+                AddBias(v, layerTensors.VBias);
             }
         }
 
@@ -360,10 +377,7 @@ public sealed class InferenceEngine
         }
 
         for (var h = 0; h < headCount; h++)
-        {
-            var qHead = q.Slice(h * headDim, headDim);
-            _backend.ApplyRoPE(qHead, qHead, headDim, position, _ropeFreqs);
-        }
+            ApplyRoPE(q.Slice(h * headDim, headDim), position);
 
         if (layerTensors.AttentionKNorm is not null)
         {
@@ -376,7 +390,7 @@ public sealed class InferenceEngine
         {
             var kHead = k.Slice(h * headDim, headDim);
             var vHead = v.Slice(h * headDim, headDim);
-            _backend.ApplyRoPE(kHead, kHead, headDim, position, _ropeFreqs);
+            ApplyRoPE(kHead, position);
             kHead.CopyTo(kvCache.GetKeySlot(layer, position).Slice(h * headDim, headDim));
             vHead.CopyTo(kvCache.GetValueSlot(layer, position).Slice(h * headDim, headDim));
         }
@@ -446,12 +460,33 @@ public sealed class InferenceEngine
         var outCols = (int)(outTensor.ElementCount / (ulong)(headCount * headDim));
         var projected = buf.AttnOutBuf.AsSpan(0, hidden);
         MatMulFromTensor(result, outTensor, projected, outCols);
+        AddBias(projected, layerTensors.AttnOutputBias);
         projected.CopyTo(buf.AttnResultBuf.AsSpan(0, hidden));
+    }
+
+    // Tensor names never change for a loaded model; resolve each layer once instead of on every token.
+    private ResolvedLayerTensors LayerTensors(int layer) =>
+        _layerTensors[layer] ??= _tn.ResolveLayer(layer, _cfg);
+
+    private void ApplyRoPE(Span<float> head, int position)
+    {
+        if (_cfg.RopeType == RopeType.Normal)
+            _backend.ApplyRoPEInterleaved(head, position, _ropeFreqs);
+        else
+            _backend.ApplyRoPE(head, head, head.Length, position, _ropeFreqs);
+    }
+
+    private void AddBias(Span<float> values, GgufTensorInfo? bias)
+    {
+        if (bias is null)
+            return;
+        var weights = _model.GetDequantizedWeights(bias.Name);
+        _backend.Add(values, weights.AsSpan(0, values.Length));
     }
 
     private void FfnForward(int layer, ReadOnlySpan<float> input, float[] ffnBuf, float[] resultBuf)
     {
-        var layerTensors = _tn.ResolveLayer(layer, _cfg);
+        var layerTensors = LayerTensors(layer);
         var hidden = _cfg.HiddenSize;
 
         if (_cfg.FfnType == FfnType.SwiGLU || _cfg.FfnType == FfnType.GeGLU)
@@ -464,6 +499,7 @@ public sealed class InferenceEngine
             var upCols = (int)(upTensor.ElementCount / (ulong)hidden);
 
             MatMulFromTensor(input, gateTensor, ffnBuf.AsSpan(0, gateCols), gateCols);
+            AddBias(ffnBuf.AsSpan(0, gateCols), layerTensors.FfnGateBias);
 
             if (_cfg.FfnType == FfnType.SwiGLU)
                 _backend.SiluInPlace(ffnBuf.AsSpan(0, gateCols));
@@ -471,8 +507,10 @@ public sealed class InferenceEngine
                 _backend.Gelu(ffnBuf.AsSpan(0, gateCols), ffnBuf.AsSpan(0, gateCols));
 
             MatMulFromTensor(input, upTensor, ffnBuf.AsSpan(gateCols, upCols), upCols);
+            AddBias(ffnBuf.AsSpan(gateCols, upCols), layerTensors.FfnUpBias);
             _backend.Mul(ffnBuf.AsSpan(0, gateCols), ffnBuf.AsSpan(gateCols, upCols), ffnBuf.AsSpan(0, gateCols));
             MatMulFromTensor(ffnBuf.AsSpan(0, gateCols), downTensor, resultBuf.AsSpan(0, hidden), hidden);
+            AddBias(resultBuf.AsSpan(0, hidden), layerTensors.FfnDownBias);
         }
         else
         {
@@ -481,8 +519,10 @@ public sealed class InferenceEngine
             var upCols = (int)(upTensor.ElementCount / (ulong)hidden);
 
             MatMulFromTensor(input, upTensor, ffnBuf.AsSpan(0, upCols), upCols);
+            AddBias(ffnBuf.AsSpan(0, upCols), layerTensors.FfnUpBias);
             _backend.Gelu(ffnBuf.AsSpan(0, upCols), ffnBuf.AsSpan(0, upCols));
             MatMulFromTensor(ffnBuf.AsSpan(0, upCols), downTensor, resultBuf.AsSpan(0, hidden), hidden);
+            AddBias(resultBuf.AsSpan(0, hidden), layerTensors.FfnDownBias);
         }
     }
 
@@ -493,7 +533,7 @@ public sealed class InferenceEngine
         var expertCount = _cfg.ExpertCount;
 
         // Get MoE gate tensor
-        var layerTensors = _tn.ResolveLayer(layer, _cfg);
+        var layerTensors = LayerTensors(layer);
         var gateTensor = _model.GetTensor(layerTensors.MoeGateWeight!.Name);
 
         // Route
@@ -541,9 +581,9 @@ public sealed class InferenceEngine
         _buffers.MoeAccumulatorBuf.AsSpan(0, hidden).CopyTo(resultBuf);
     }
 
-    private void ApplyNorm(Span<float> input, float[] output, int layer, bool isAttnNorm)
+    private void ApplyNorm(ReadOnlySpan<float> input, float[] output, int layer, bool isAttnNorm)
     {
-        var tensors = _tn.ResolveLayer(layer, _cfg);
+        var tensors = LayerTensors(layer);
         var normWeightInfo = isAttnNorm ? tensors.NormWeight : tensors.FfnNormWeight ?? tensors.NormWeight;
         var weights = _model.GetDequantizedWeights(normWeightInfo.Name);
 
@@ -563,7 +603,7 @@ public sealed class InferenceEngine
 
     private void ApplyPostNorm(Span<float> hiddenState, float[] tempBuf, int layer, bool isAttnPostNorm)
     {
-        var tensors = _tn.ResolveLayer(layer, _cfg);
+        var tensors = LayerTensors(layer);
         var postNormInfo = isAttnPostNorm ? tensors.PostAttentionNormWeight : tensors.PostFfnNormWeight;
         if (postNormInfo is null) return;
 

@@ -58,6 +58,18 @@ internal sealed class TensorNameResolver
          Get($"blk.{layer}.attn_k.weight"),
          Get($"blk.{layer}.attn_v.weight"));
 
+    public GgufTensorInfo? TryAttentionQBias(int layer) =>
+        TryGet($"blk.{layer}.attn_q.bias");
+
+    public GgufTensorInfo? TryAttentionKBias(int layer) =>
+        TryGet($"blk.{layer}.attn_k.bias");
+
+    public GgufTensorInfo? TryAttentionVBias(int layer) =>
+        TryGet($"blk.{layer}.attn_v.bias");
+
+    public GgufTensorInfo? TryFusedQkvBias(int layer) =>
+        TryGet($"blk.{layer}.attn_qkv.bias");
+
     public GgufTensorInfo? TryFusedQkvWeight(int layer) =>
         TryGet($"blk.{layer}.attn_qkv.weight");
 
@@ -152,6 +164,14 @@ internal sealed class TensorNameResolver
             FfnUpWeight = ffnUpWeight,
             FfnDownWeight = ffnDownWeight,
             FfnGateWeight = ffnGateWeight,
+            QBias = TryAttentionQBias(layer),
+            KBias = TryAttentionKBias(layer),
+            VBias = TryAttentionVBias(layer),
+            FusedQkvBias = TryFusedQkvBias(layer),
+            AttnOutputBias = TryAttentionOutputBias(layer),
+            FfnUpBias = TryFfnUpBias(layer),
+            FfnGateBias = TryFfnGateBias(layer),
+            FfnDownBias = TryFfnDownBias(layer),
             MoeGateWeight = moeGateWeight,
             PostAttentionNormWeight = TryPostAttentionNormWeight(layer),
             PostFfnNormWeight = TryPostFfnNormWeight(layer),
@@ -179,6 +199,14 @@ internal sealed class ResolvedLayerTensors
     public GgufTensorInfo FfnUpWeight { get; init; } = null!;
     public GgufTensorInfo FfnDownWeight { get; init; } = null!;
     public GgufTensorInfo? FfnGateWeight { get; init; }
+    public GgufTensorInfo? QBias { get; init; }
+    public GgufTensorInfo? KBias { get; init; }
+    public GgufTensorInfo? VBias { get; init; }
+    public GgufTensorInfo? FusedQkvBias { get; init; }
+    public GgufTensorInfo? AttnOutputBias { get; init; }
+    public GgufTensorInfo? FfnUpBias { get; init; }
+    public GgufTensorInfo? FfnGateBias { get; init; }
+    public GgufTensorInfo? FfnDownBias { get; init; }
     public GgufTensorInfo? MoeGateWeight { get; init; }
     public GgufTensorInfo? PostAttentionNormWeight { get; init; }
     public GgufTensorInfo? PostFfnNormWeight { get; init; }
