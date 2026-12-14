@@ -7,6 +7,16 @@ namespace Llmdot.Core.Tests.Loading;
 
 public class ArchitectureResolverTests
 {
+    [Theory]
+    [InlineData("llama", RopeType.Normal)]
+    [InlineData("qwen2", RopeType.NeoX)]
+    [InlineData("phi3", RopeType.NeoX)]
+    [InlineData("gemma2", RopeType.NeoX)]
+    public void ResolveRopeType_FollowsLlamaCpp(string arch, RopeType expected)
+    {
+        Assert.Equal(expected, ArchitectureResolver.ResolveRopeType(arch));
+    }
+
     [Fact]
     public void Resolve_MissingArchitecture_Throws()
     {

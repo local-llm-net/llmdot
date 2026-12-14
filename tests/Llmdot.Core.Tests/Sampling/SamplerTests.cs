@@ -25,6 +25,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.Equal(42, result);
@@ -47,6 +48,7 @@ public class SamplerTests
         var samplingIdxBuf = new int[100];
         var recentTokens = new List<int> { 7 };
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, recentTokens);
 
         Assert.Equal(7, result);
@@ -64,6 +66,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.Equal(20, result);
@@ -90,6 +93,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.InRange(result, 0, 2);
@@ -116,11 +120,48 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result1 = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
+        sampler.BeginGeneration(options.Seed);
         var result2 = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.Equal(result1, result2);
         Assert.InRange(result1, 0, 2);
+    }
+
+    [Fact]
+    public void Seed_AdvancesPerTokenAndReproducesPerGeneration()
+    {
+        var sampler = CreateSampler();
+        var logits = new float[16]; // all equal: uniform over 16 tokens
+        var options = new SamplingOptions
+        {
+            Temperature = 1f,
+            TopK = 0,
+            TopP = 1f,
+            RepeatPenalty = 1f,
+            RepeatPenaltyWindowSize = 0,
+            Seed = 7,
+        };
+        var samplingBuf = new float[16];
+        var samplingIdxBuf = new int[16];
+
+        int[] Generate()
+        {
+            sampler.BeginGeneration(options.Seed);
+            var tokens = new int[32];
+            for (var i = 0; i < tokens.Length; i++)
+                tokens[i] = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
+            return tokens;
+        }
+
+        var first = Generate();
+        var second = Generate();
+
+        // A fixed seed must not freeze the draw: 32 draws over 16 equally likely tokens vary.
+        Assert.True(first.Distinct().Count() > 1);
+        // ...and the same seed reproduces the whole sequence.
+        Assert.Equal(first, second);
     }
 
     [Fact]
@@ -144,6 +185,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.True(result <= 2);
@@ -168,6 +210,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.Equal(0, result);
@@ -192,6 +235,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int> { 50 });
 
         Assert.NotEqual(50, result);
@@ -216,6 +260,7 @@ public class SamplerTests
         };
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
+        sampler.BeginGeneration(42);
         var resultWithoutPenalty = sampler.Sample(logits, new SamplingOptions
         {
             Temperature = 1f,
@@ -230,6 +275,7 @@ public class SamplerTests
         for (var i = 0; i < 100; i++) logits[i] = -1f;
         logits[50] = -0.5f;
         logits[30] = 10f;
+        sampler.BeginGeneration(options.Seed);
         var resultWithPenalty = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int> { 30 });
 
         Assert.Equal(30, resultWithoutPenalty);
@@ -254,6 +300,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int> { 42 });
 
         Assert.Equal(42, result);
@@ -277,6 +324,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int> { 42 });
 
         Assert.Equal(42, result);
@@ -300,6 +348,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.Equal(42, result);
@@ -323,7 +372,9 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result1 = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
+        sampler.BeginGeneration(options.Seed);
         var result2 = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.Equal(result1, result2);
@@ -367,6 +418,7 @@ public class SamplerTests
         var samplingBuf = new float[32000];
         var samplingIdxBuf = new int[32000];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.InRange(result, 0, 31999);
@@ -382,6 +434,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.InRange(result, 0, 99);
@@ -405,6 +458,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.Equal(42, result);
@@ -427,6 +481,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.Equal(55, result);
@@ -453,6 +508,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(optionsWithSmallWindow.Seed);
         var result = sampler.Sample(logits, optionsWithSmallWindow, samplingBuf, samplingIdxBuf, recentTokens);
 
         Assert.NotEqual(10, result);
@@ -477,6 +533,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, recentTokens);
 
         Assert.Equal(42, result);
@@ -503,6 +560,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.InRange(result, 0, 4);
@@ -529,6 +587,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int> { 0 });
 
         Assert.InRange(result, 0, 4);
@@ -544,6 +603,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.Equal(77, result);
@@ -563,6 +623,7 @@ public class SamplerTests
         var samplingBuf = new float[100];
         var samplingIdxBuf = new int[100];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.InRange(result, 0, 99);
@@ -588,6 +649,7 @@ public class SamplerTests
         var samplingBuf = new float[10];
         var samplingIdxBuf = new int[10];
 
+        sampler.BeginGeneration(options.Seed);
         var result = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int> { 0 });
 
         Assert.NotEqual(0, result);
@@ -612,6 +674,7 @@ public class SamplerTests
         var samplingBuf = new float[10];
         var samplingIdxBuf = new int[10];
 
+        sampler.BeginGeneration(options.Seed);
         var resultNoPenalty = sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>());
 
         Assert.Equal(5, resultNoPenalty);
@@ -627,6 +690,7 @@ public class SamplerTests
         };
         logits[0] = -0.1f;
         logits[5] = 1f;
+        sampler.BeginGeneration(options2.Seed);
         var resultWithPenalty = sampler.Sample(logits, options2, samplingBuf, samplingIdxBuf, new List<int> { 5 });
 
         Assert.NotEqual(5, resultWithPenalty);
