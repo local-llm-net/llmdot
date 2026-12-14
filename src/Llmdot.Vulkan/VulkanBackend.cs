@@ -47,6 +47,9 @@ public sealed class VulkanBackend : IComputeBackend
     public void ApplyRoPE(Span<float> query, Span<float> key, int headDim, int position, ReadOnlySpan<float> freqTable)
         => Tensors.TensorOps.ApplyRoPE(query, key, headDim, position, freqTable);
 
+    public void ApplyRoPEInterleaved(Span<float> x, int position, ReadOnlySpan<float> freqTable)
+        => Tensors.TensorOps.ApplyRoPEInterleaved(x, position, freqTable);
+
     public void Softmax(Span<float> input, float? softcap = null)
         => VectorMath.Softmax(input, softcap);
 

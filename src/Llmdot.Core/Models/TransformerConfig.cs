@@ -60,6 +60,9 @@ public sealed class TransformerConfig
     /// <summary>Number of head dimensions RoPE is applied to.</summary>
     public int RopeDimensionCount { get; init; }
 
+    /// <summary>How RoPE pairs up head dimensions.</summary>
+    public RopeType RopeType { get; init; }
+
     /// <summary>RoPE context-extension scheme.</summary>
     public RopeScalingType RopeScalingType { get; init; }
 

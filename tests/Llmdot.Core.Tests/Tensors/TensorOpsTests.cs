@@ -79,4 +79,38 @@ public class TensorOpsTests
         for (var i = 0; i < 128; i++)
             Assert.Equal(q[i], data[i], 0.0001f);
     }
+
+    [Fact]
+    public void ApplyRoPEInterleaved_RotatesAdjacentPairs()
+    {
+        var x = new float[] { 1f, 2f, 3f, 4f };
+        var freqs = new float[] { 0.5f, 0.25f };
+
+        TensorOps.ApplyRoPEInterleaved(x, position: 3, freqs);
+
+        float a0 = 1.5f, a1 = 0.75f;
+        Assert.Equal(1f * MathF.Cos(a0) - 2f * MathF.Sin(a0), x[0], 1e-6f);
+        Assert.Equal(1f * MathF.Sin(a0) + 2f * MathF.Cos(a0), x[1], 1e-6f);
+        Assert.Equal(3f * MathF.Cos(a1) - 4f * MathF.Sin(a1), x[2], 1e-6f);
+        Assert.Equal(3f * MathF.Sin(a1) + 4f * MathF.Cos(a1), x[3], 1e-6f);
+    }
+
+    [Fact]
+    public void ApplyRoPEInterleaved_EqualsNeoXOnDeinterleavedHead()
+    {
+        // NORM rope on (x0, x1, x2, ...) is NEOX rope on (x0, x2, ..., x1, x3, ...).
+        const int headDim = 16;
+        var freqs = Enumerable.Range(0, headDim / 2).Select(i => 1f / MathF.Pow(10000f, 2f * i / headDim)).ToArray();
+        var interleaved = Enumerable.Range(0, headDim).Select(i => MathF.Sin(i + 1f)).ToArray();
+        var neox = Enumerable.Range(0, headDim).Select(i => interleaved[i < headDim / 2 ? 2 * i : 2 * (i - headDim / 2) + 1]).ToArray();
+
+        TensorOps.ApplyRoPEInterleaved(interleaved, position: 7, freqs);
+        TensorOps.ApplyRoPE(neox, neox, headDim, position: 7, freqs);
+
+        for (var i = 0; i < headDim / 2; i++)
+        {
+            Assert.Equal(neox[i], interleaved[2 * i], 1e-5f);
+            Assert.Equal(neox[i + headDim / 2], interleaved[2 * i + 1], 1e-5f);
+        }
+    }
 }
