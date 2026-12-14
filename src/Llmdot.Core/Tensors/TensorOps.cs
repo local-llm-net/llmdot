@@ -57,36 +57,21 @@ internal static class TensorOps
 
     #region MatMul Dispatch
 
+    // Below this many multiply-adds a matrix-vector product runs on the calling thread; the
+    // per-call scheduling cost of Parallel.For would outweigh the gain.
+    private const long ParallelMatMulMinWork = 1L << 18;
+
     public static void MatMul(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, GgmlType bType, int aCols, int bCols)
     {
         var aRows = result.Length / bCols;
 
         if (aRows == 1)
         {
-            switch (bType)
-            {
-                case GgmlType.Q4_0:
-                    MatMulFusedQ4_0(a, b, result, aCols, bCols);
-                    return;
-                case GgmlType.Q8_0:
-                    MatMulFusedQ8_0(a, b, result, aCols, bCols);
-                    return;
-                case GgmlType.Q6_K:
-                    MatMulFusedQ6_K(a, b, result, aCols, bCols);
-                    return;
-                case GgmlType.Q4_K:
-                    MatMulFusedQ4_K(a, b, result, aCols, bCols);
-                    return;
-                case GgmlType.Q2_K:
-                    MatMulFusedQ2_K(a, b, result, aCols, bCols);
-                    return;
-                case GgmlType.Q3_K:
-                    MatMulFusedQ3_K(a, b, result, aCols, bCols);
-                    return;
-                case GgmlType.Q5_K:
-                    MatMulFusedQ5_K(a, b, result, aCols, bCols);
-                    return;
-            }
+            if ((long)aCols * bCols >= ParallelMatMulMinWork && Environment.ProcessorCount > 1)
+                MatVecParallel(a, b, result, bType, aCols, bCols);
+            else
+                MatVec(a, b, result, bType, aCols, bCols);
+            return;
         }
 
         float[]? rented = null;
@@ -102,6 +87,77 @@ internal static class TensorOps
                     DequantizeRow(b, tmp, bType, c, aCols);
                     result[r * bCols + c] = DotProduct(aRow, tmp);
                 }
+            }
+        }
+        finally
+        {
+            if (rented is not null)
+                System.Buffers.ArrayPool<float>.Shared.Return(rented);
+        }
+    }
+
+    /// <summary>
+    /// Matrix-vector product with the weight rows split into contiguous chunks processed in parallel.
+    /// Each output element depends only on its own weight row, so results are identical to
+    /// <see cref="MatVec"/>.
+    /// </summary>
+    private static unsafe void MatVecParallel(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, GgmlType bType, int aCols, int bCols)
+    {
+        var rowBytes = (long)TensorSize.ByteCount(bType, (ulong)aCols);
+        var chunks = Math.Min(bCols, Environment.ProcessorCount * 4);
+
+        fixed (float* aPtr = a)
+        fixed (byte* bPtr = b)
+        fixed (float* resultPtr = result)
+        {
+            var aAddress = (nint)aPtr;
+            var bAddress = (nint)bPtr;
+            var resultAddress = (nint)resultPtr;
+
+            Parallel.For(0, chunks, chunk =>
+            {
+                var start = (int)((long)bCols * chunk / chunks);
+                var end = (int)((long)bCols * (chunk + 1) / chunks);
+                var rows = end - start;
+                var input = new ReadOnlySpan<float>((void*)aAddress, aCols);
+                var weights = new ReadOnlySpan<byte>((byte*)bAddress + start * rowBytes, checked((int)(rows * rowBytes)));
+                var output = new Span<float>((float*)resultAddress + start, rows);
+                MatVec(input, weights, output, bType, aCols, rows);
+            });
+        }
+    }
+
+    private static void MatVec(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, GgmlType bType, int aCols, int bCols)
+    {
+        if (MatVecAvx2.IsSupported && MatVecAvx2.Handles(bType))
+        {
+            MatVecAvx2.MatVec(a, b, result, bType, aCols, bCols);
+            return;
+        }
+
+        switch (bType)
+        {
+            case GgmlType.Q4_0:
+                MatMulFusedQ4_0(a, b, result, aCols, bCols);
+                return;
+            case GgmlType.Q8_0:
+                MatMulFusedQ8_0(a, b, result, aCols, bCols);
+                return;
+            case GgmlType.Q6_K:
+                MatMulFusedQ6_K(a, b, result, aCols, bCols);
+                return;
+        }
+
+        float[]? rented = null;
+        Span<float> tmp = aCols <= 4096 ? stackalloc float[aCols] : (rented = System.Buffers.ArrayPool<float>.Shared.Rent(aCols));
+        tmp = tmp[..aCols];
+
+        try
+        {
+            for (var c = 0; c < bCols; c++)
+            {
+                DequantizeRow(b, tmp, bType, c, aCols);
+                result[c] = DotProduct(a, tmp);
             }
         }
         finally
@@ -283,150 +339,6 @@ internal static class TensorOps
         {
             if (rentedBuf is not null)
                 System.Buffers.ArrayPool<float>.Shared.Return(rentedBuf);
-        }
-    }
-
-    #endregion
-
-    #region Q2_K/Q3_K/Q4_K/Q5_K Fused MatMul (New)
-
-    private static void MatMulFusedQ2_K(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, int aCols, int bCols)
-    {
-        const int qk = 256;
-        const int blockSizeBytes = 84;
-        var numBlocks = aCols / qk;
-
-        for (var c = 0; c < bCols; c++)
-        {
-            var rowOffset = (long)c * numBlocks * blockSizeBytes;
-            var dot = 0f;
-
-            for (var blk = 0; blk < numBlocks; blk++)
-            {
-                var off = (int)(rowOffset + blk * blockSizeBytes);
-                var d = HalfHelper.HalfToFloat(b, off);
-                var dmin = HalfHelper.HalfToFloat(b, off + 2);
-                var baseIdx = blk * qk;
-
-                for (var i = 0; i < qk; i++)
-                {
-                    var g = i / 64;
-                    var local = i % 64;
-                    var sub = local / 16;
-
-                    var scIdx = g * 4 + sub;
-                    var sc = b[off + 4 + scIdx * 2] & 0x0F;
-                    var mi = b[off + 4 + scIdx * 2 + 1] & 0x0F;
-
-                    var q = (b[off + 20 + i / 4] >> ((i % 4) * 2)) & 0x3;
-
-                    dot += a[baseIdx + i] * (d * sc * (q - 0.5f) - dmin * mi);
-                }
-            }
-
-            result[c] = dot;
-        }
-    }
-
-    private static void MatMulFusedQ3_K(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, int aCols, int bCols)
-    {
-        const int qk = 256;
-        const int blockSizeBytes = 110;
-        var numBlocks = aCols / qk;
-
-        for (var c = 0; c < bCols; c++)
-        {
-            var rowOffset = (long)c * numBlocks * blockSizeBytes;
-            var dot = 0f;
-
-            for (var blk = 0; blk < numBlocks; blk++)
-            {
-                var off = (int)(rowOffset + blk * blockSizeBytes);
-                var d = HalfHelper.HalfToFloat(b, off);
-                var baseIdx = blk * qk;
-
-                for (var i = 0; i < qk; i++)
-                {
-                    var g = i / 16;
-                    var sc = Extract6Bit(b, off + 4, g * 6);
-                    var q = (b[off + 48 + i / 4] >> ((i % 4) * 2)) & 0x3;
-                    var m = (b[off + 16 + i / 8] >> (i % 8)) & 0x1;
-                    var value = q - (m << 2);
-
-                    dot += a[baseIdx + i] * d * sc * value;
-                }
-            }
-
-            result[c] = dot;
-        }
-    }
-
-    private static void MatMulFusedQ4_K(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, int aCols, int bCols)
-    {
-        const int qk = 256;
-        const int blockSizeBytes = 144;
-        var numBlocks = aCols / qk;
-
-        for (var c = 0; c < bCols; c++)
-        {
-            var rowOffset = (long)c * numBlocks * blockSizeBytes;
-            var dot = 0f;
-
-            for (var blk = 0; blk < numBlocks; blk++)
-            {
-                var off = (int)(rowOffset + blk * blockSizeBytes);
-                var d = HalfHelper.HalfToFloat(b, off);
-                var dmin = HalfHelper.HalfToFloat(b, off + 2);
-                var baseIdx = blk * qk;
-
-                for (var i = 0; i < qk; i++)
-                {
-                    var g = i / 32;
-                    var sc = Extract6Bit(b, off + 4, g * 12);
-                    var mi = Extract6Bit(b, off + 4, g * 12 + 6);
-                    var q = (b[off + 16 + i / 2] >> ((i % 2) * 4)) & 0xF;
-
-                    dot += a[baseIdx + i] * (d * sc * (q - 8) - dmin * mi);
-                }
-            }
-
-            result[c] = dot;
-        }
-    }
-
-    private static void MatMulFusedQ5_K(ReadOnlySpan<float> a, ReadOnlySpan<byte> b, Span<float> result, int aCols, int bCols)
-    {
-        const int qk = 256;
-        const int blockSizeBytes = 176;
-        var numBlocks = aCols / qk;
-
-        for (var c = 0; c < bCols; c++)
-        {
-            var rowOffset = (long)c * numBlocks * blockSizeBytes;
-            var dot = 0f;
-
-            for (var blk = 0; blk < numBlocks; blk++)
-            {
-                var off = (int)(rowOffset + blk * blockSizeBytes);
-                var d = HalfHelper.HalfToFloat(b, off);
-                var dmin = HalfHelper.HalfToFloat(b, off + 2);
-                var baseIdx = blk * qk;
-
-                for (var i = 0; i < qk; i++)
-                {
-                    var g = i / 32;
-                    var sc = Extract6Bit(b, off + 4, g * 12);
-                    var mi = Extract6Bit(b, off + 4, g * 12 + 6);
-
-                    var qLow = (b[off + 48 + i / 2] >> ((i % 2) * 4)) & 0xF;
-                    var qHigh = (b[off + 16 + i / 8] >> (i % 8)) & 0x1;
-                    var q5 = qLow + (qHigh << 4);
-
-                    dot += a[baseIdx + i] * (d * sc * (q5 - 16) - dmin * mi);
-                }
-            }
-
-            result[c] = dot;
         }
     }
 
@@ -695,6 +607,22 @@ internal static class TensorOps
         ApplyRoPECore(query, key, cosBuf, sinBuf, halfDim, sameSpan, vecSize);
     }
 
+    /// <summary>
+    /// Applies RoPE in llama.cpp's <c>NORM</c> layout, rotating adjacent pairs <c>(x[2i], x[2i+1])</c> by
+    /// <c>position * freqTable[i]</c>. Dimensions beyond <c>2 * freqTable.Length</c> are left unchanged.
+    /// </summary>
+    public static void ApplyRoPEInterleaved(Span<float> x, int position, ReadOnlySpan<float> freqTable)
+    {
+        for (var i = 0; i < freqTable.Length; i++)
+        {
+            var (sin, cos) = MathF.SinCos(position * freqTable[i]);
+            var x0 = x[2 * i];
+            var x1 = x[2 * i + 1];
+            x[2 * i] = x0 * cos - x1 * sin;
+            x[2 * i + 1] = x0 * sin + x1 * cos;
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void ApplyRoPECore(Span<float> query, Span<float> key, ReadOnlySpan<float> cosBuf, ReadOnlySpan<float> sinBuf, int halfDim, bool sameSpan, int vecSize)
     {
@@ -778,8 +706,6 @@ internal static class TensorOps
         }
     }
 
-    private static int Extract6Bit(ReadOnlySpan<byte> src, int baseOffset, int bitOffset)
-        => Dequantize.DequantizeK.Extract6Bit(src, baseOffset, bitOffset);
 
     #endregion
 }

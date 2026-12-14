@@ -141,7 +141,7 @@ public sealed class MetalBackend : IComputeBackend
         }
     }
 
-    private void Run1D(string kernel, Span<(nint buf, uint idx)> buffers, uint count, uint threadsPerGroup = 256)
+    private void Run1D(string kernel, ReadOnlySpan<(nint buf, uint idx)> buffers, uint count, uint threadsPerGroup = 256)
     {
         if (!_gpuAvailable || _metal == null) return;
 
@@ -543,6 +543,9 @@ public sealed class MetalBackend : IComputeBackend
 
     public void ApplyRoPE(Span<float> query, Span<float> key, int headDim, int position, ReadOnlySpan<float> freqTable)
         => Tensors.TensorOps.ApplyRoPE(query, key, headDim, position, freqTable);
+
+    public void ApplyRoPEInterleaved(Span<float> x, int position, ReadOnlySpan<float> freqTable)
+        => Tensors.TensorOps.ApplyRoPEInterleaved(x, position, freqTable);
 
     public void Softmax(Span<float> input, float? softcap = null)
     {

@@ -58,6 +58,26 @@ public class TensorNameResolverTests
     }
 
     [Fact]
+    public void ResolveLayer_PicksUpQwen2AttentionBiases()
+    {
+        var resolver = CreateResolver(
+            "blk.0.attn_norm.weight", "blk.0.ffn_norm.weight",
+            "blk.0.attn_q.weight", "blk.0.attn_k.weight", "blk.0.attn_v.weight",
+            "blk.0.attn_q.bias", "blk.0.attn_k.bias", "blk.0.attn_v.bias",
+            "blk.0.attn_output.weight",
+            "blk.0.ffn_gate.weight", "blk.0.ffn_up.weight", "blk.0.ffn_down.weight");
+        var config = new TransformerConfig { LayerCount = 1, LayerTypes = [LayerType.Attention] };
+
+        var layer = resolver.ResolveLayer(0, config);
+
+        Assert.Equal("blk.0.attn_q.bias", layer.QBias?.Name);
+        Assert.Equal("blk.0.attn_k.bias", layer.KBias?.Name);
+        Assert.Equal("blk.0.attn_v.bias", layer.VBias?.Name);
+        Assert.Null(layer.AttnOutputBias);
+        Assert.Null(layer.FfnDownBias);
+    }
+
+    [Fact]
     public void TryConvWeight_ResolvesShortconvPattern()
     {
         var resolver = CreateResolver("blk.0.shortconv.conv.weight");

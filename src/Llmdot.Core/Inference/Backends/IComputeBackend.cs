@@ -12,6 +12,9 @@ public interface IComputeBackend : IDisposable
     void LayerNorm(ReadOnlySpan<float> input, ReadOnlySpan<float> weights, ReadOnlySpan<float> bias, Span<float> output, float epsilon);
     void ApplyRoPE(Span<float> query, Span<float> key, int headDim, int position, float freqBase, int rotaryDim);
     void ApplyRoPE(Span<float> query, Span<float> key, int headDim, int position, ReadOnlySpan<float> freqTable);
+
+    /// <summary>Applies RoPE to one head, rotating adjacent dimension pairs (llama.cpp <c>NORM</c> layout).</summary>
+    void ApplyRoPEInterleaved(Span<float> x, int position, ReadOnlySpan<float> freqTable);
     void Softmax(Span<float> input, float? softcap = null);
     void Silu(ReadOnlySpan<float> input, Span<float> result);
     void SiluInPlace(Span<float> input);
