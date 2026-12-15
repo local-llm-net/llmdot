@@ -14,6 +14,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Llmdot.Cli.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Llmdot.Core\Llmdot.Core.csproj" />
     <ProjectReference Include="..\Llmdot.Extensions.AI\Llmdot.Extensions.AI.csproj" />
   </ItemGroup>
