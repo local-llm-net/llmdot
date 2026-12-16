@@ -2,17 +2,26 @@
 
 **Pre-alpha.** The specification, architecture, and execution template design are stable. Implementation is in active development. **Do not use in production yet.**
 
-## Initial release targets
+## Implemented
 
 - [x] Architecture and execution template design
-- [ ] GGUF loader (header, metadata, tensors, tokenizer assets)
-- [ ] `TransformerConfig` resolver across all four templates
-- [ ] CPU reference backend with quantized kernels
-- [ ] LLaMA-like template end-to-end
-- [ ] Token streaming via `IAsyncEnumerable<T>`
-- [ ] `IChatClient` integration
-- [ ] Remaining three execution templates
-- [ ] Optional GPU backends
+- [x] GGUF loader (v2/v3 header, metadata, tensors, tokenizer, embedded chat template)
+- [x] `TransformerConfig` resolver across all four templates
+- [x] Managed CPU backend with quantized kernels (Q4_0, Q5_0, Q8_0, Q2_K–Q6_K, F16/BF16), multi-threaded, with AVX2 fast paths
+- [x] Execution paths for all four templates, including LFM2 conv blocks and MoE routing
+- [x] Token streaming via `IAsyncEnumerable<T>` (`ChatSession`, `InferenceEngine`)
+- [x] `IChatClient` integration and `AddLlmdot()` DI registration
+- [x] `llmdot` CLI (`info`, `chat`, `complete`)
+- [x] Tokenizer matching llama.cpp token ids for byte-level BPE and SentencePiece vocabularies
+- [x] LLaMA-like template validated against llama.cpp greedy output on Qwen2.5-0.5B-Instruct (`qwen2`) and TinyLlama-1.1B (`llama`)
+
+## Still to do
+
+- [ ] Validate the GPT-NeoX-like, Gemma-like and LFM2-like templates end-to-end against reference GGUF models
+- [ ] Finish GPU backends (Metal quantized matmul, Vulkan GPU dispatch)
+- [ ] `LlmModel` facade matching the target API shape
+- [ ] Publish the library packages to NuGet
+- [ ] Multimodal encoders
 
 ## Roadmap principles
 
