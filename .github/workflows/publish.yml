@@ -1,19 +1,42 @@
 name: Publish to NuGet
 
+# On a v* tag: build, test and pack every packable project at the tag's
+# version, attest build provenance for the packages, push them to nuget.org
+# and create a GitHub release with the packages and SHA256SUMS.txt attached.
+#
+# Credentials (owner setup, see README "Releasing"):
+#   - preferred: NuGet trusted publishing. Add a trusted publishing policy on
+#     nuget.org for repo local-llm-net/llmdot, workflow publish.yml,
+#     environment nuget, and set the repository variable NUGET_USER to the
+#     nuget.org account name that owns the packages.
+#   - fallback: a NUGET_API_KEY secret (push scope, Llmdot.* glob).
+
 on:
   push:
     tags:
       - 'v*'
 
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      contents: write      # create the GitHub release
+      id-token: write      # NuGet trusted publishing + provenance signing
+      attestations: write  # store the provenance attestation
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: |
             8.0.x
@@ -22,7 +45,14 @@ jobs:
 
       - name: Extract version from tag
         id: version
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$GITHUB_REF_NAME' must look like v1.2.3 or v1.2.3-beta.1"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Restore dependencies
         run: dotnet restore
@@ -36,9 +66,59 @@ jobs:
       - name: Pack
         run: dotnet pack -c Release --no-build -p:Version=${{ steps.version.outputs.VERSION }} -o ./nupkgs
 
-      - name: Push to NuGet
-        run: dotnet nuget push "./nupkgs/*.nupkg" --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+      - name: Checksums
+        working-directory: nupkgs
+        run: |
+          set -euo pipefail
+          ls -la
+          sha256sum -- *.nupkg *.snupkg > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
-      - name: Push symbols to NuGet
-        run: dotnet nuget push "./nupkgs/*.snupkg" --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
-        continue-on-error: true
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: ./nupkgs/*.nupkg
+
+      - name: NuGet login (trusted publishing)
+        id: nuget-login
+        if: vars.NUGET_USER != ''
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      # `dotnet nuget push` also pushes the matching .snupkg symbol package
+      # that sits next to each .nupkg, so there is no separate symbols step.
+      - name: Push to NuGet
+        env:
+          NUGET_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY || secrets.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$NUGET_KEY" ]; then
+            echo "::error::No NuGet credentials: set the NUGET_USER variable (trusted publishing) or the NUGET_API_KEY secret."
+            exit 1
+          fi
+          dotnet nuget push "./nupkgs/*.nupkg" --api-key "$NUGET_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          PRERELEASE=""
+          if [[ "$VERSION" == *-* ]]; then PRERELEASE="--prerelease"; fi
+          cat > notes.md <<NOTES
+          Packages on nuget.org: Llmdot.Core, Llmdot.Extensions.AI, Llmdot.Metal, Llmdot.Vulkan and the \`llmdot\` tool (Llmdot.Cli), version ${VERSION}.
+
+          \`\`\`bash
+          dotnet add package Llmdot.Core --version ${VERSION}
+          dotnet tool install -g Llmdot.Cli --version ${VERSION}
+          \`\`\`
+
+          Verify a package: \`gh attestation verify Llmdot.Core.${VERSION}.nupkg -R local-llm-net/llmdot\`.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" nupkgs/* \
+            --title "llmdot $GITHUB_REF_NAME" \
+            --notes-file notes.md \
+            --verify-tag \
+            $PRERELEASE
