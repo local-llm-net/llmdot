@@ -45,7 +45,17 @@ await foreach (var text in session.GenerateAsync("Explain GGUF in one paragraph.
 
 ## Quick start
 
-> **Pre-alpha.** The library packages (`Llmdot.Core`, `Llmdot.Extensions.AI`, `Llmdot.Metal`, `Llmdot.Vulkan`) are **not yet published to NuGet**; reference the projects in this repository directly. Only the `llmdot` command-line tool is on NuGet so far ([`Llmdot.Cli` 0.1.0](https://www.nuget.org/packages/Llmdot.Cli)).
+> **Pre-alpha.** The [publish workflow](.github/workflows/publish.yml) pushes every package to NuGet on each `v*` tag. Until the first tagged release, only the old `llmdot` tool ([`Llmdot.Cli` 0.1.0](https://www.nuget.org/packages/Llmdot.Cli)) is on NuGet and the library packages need a project reference to this repository.
+
+Install (once a release is tagged):
+
+```bash
+dotnet add package Llmdot.Core              # GGUF loading, CPU inference, sampling, chat templates
+dotnet add package Llmdot.Extensions.AI     # IChatClient + AddLlmdot() for Microsoft.Extensions.AI
+dotnet tool install -g Llmdot.Cli           # the llmdot command-line tool
+```
+
+Each release on GitHub lists `SHA256SUMS.txt`; verify a package's build provenance with `gh attestation verify Llmdot.Core.<version>.nupkg -R local-llm-net/llmdot`.
 
 Install the CLI as a .NET global tool and point it at any supported GGUF file:
 
@@ -211,14 +221,23 @@ The model graph reads only from a resolved `TransformerConfig` — never from ra
 
 | Package | Purpose | Dependencies | Status |
 |---|---|---|---|
-| `Llmdot.Core` | GGUF loader, model graph, CPU backend, sampling, tokenizer, chat templates | Pure managed .NET | In repo, not yet on NuGet |
-| `Llmdot.Extensions.AI` | `IChatClient` + `AddLlmdot()` DI registration, `BackendFactory` | `Llmdot.Core`, `Llmdot.Metal`, `Llmdot.Vulkan`, `Microsoft.Extensions.AI` | In repo, not yet on NuGet |
+| `Llmdot.Core` | GGUF loader, model graph, CPU backend, sampling, tokenizer, chat templates | Pure managed .NET | Published on each `v*` tag |
+| `Llmdot.Extensions.AI` | `IChatClient` + `AddLlmdot()` DI registration, `BackendFactory` | `Llmdot.Core`, `Llmdot.Metal`, `Llmdot.Vulkan`, `Microsoft.Extensions.AI` | Published on each `v*` tag |
 | `Llmdot.Metal` | Metal compute backend (Apple Silicon) | Metal framework at runtime | Experimental: GPU dispatch for norm/softmax/element-wise/F32 matmul; quantized matmul still on CPU |
 | `Llmdot.Vulkan` | Vulkan compute backend (Windows/Linux) | Vulkan loader at runtime | Scaffold: currently delegates all ops to CPU |
 | `Llmdot.Cli` | `llmdot` command-line tool (`info`, `chat`, `complete`) | `Llmdot.Core`, `Llmdot.Extensions.AI` | [On NuGet](https://www.nuget.org/packages/Llmdot.Cli) (0.1.0) |
 | `Llmdot.Multimodal.Vision` *(planned)* | SigLIP2 vision encoder + connector | `Llmdot.Core` | Planned |
 
 The core runtime is the single required dependency. GPU backends are additive and opt-in; `BackendFactory.CreateBestAvailable()` tries Metal on macOS, then Vulkan, and falls back to the managed CPU backend.
+
+### Releasing
+
+Push a tag such as `v0.2.0`. [`publish.yml`](.github/workflows/publish.yml) builds and tests at that version, packs all five packages, attests build provenance, pushes to nuget.org and creates the GitHub release. CI runs the same `dotnet pack` on every pull request.
+
+One-time setup by a nuget.org owner of the `Llmdot.*` packages, either:
+
+- **Trusted publishing (preferred):** on nuget.org, add a trusted publishing policy for `local-llm-net/llmdot`, workflow `publish.yml`, environment `nuget`; then set the repository variable `NUGET_USER` to that nuget.org account name.
+- **API key:** create a key with push scope for `Llmdot.*` and store it as the `NUGET_API_KEY` secret.
 
 ---
 

@@ -31,3 +31,10 @@ jobs:
 
       - name: Test
         run: dotnet test -c Release --no-build --verbosity normal
+
+      # Same pack step as publish.yml, so packaging problems show up on PRs
+      # instead of on the release tag.
+      - name: Pack
+        run: |
+          dotnet pack -c Release --no-build -o ./nupkgs
+          ls -la ./nupkgs
