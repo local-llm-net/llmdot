@@ -12,11 +12,11 @@
 
 *A .NET-native local inference runtime for GGUF language models. CPU-first. Managed-by-default. Idiomatic. Trimming- and NativeAOT-friendly.*
 
-**[Website](https://llmdot.local-llm.net)** · **[Docs](https://docs.local-llm.net/llmdot/)** · **[GitHub](https://github.com/local-llm-net/llmdot)** · **[NuGet (CLI)](https://www.nuget.org/packages/Llmdot.Cli)**
+**[Docs](https://github.com/local-llm-net/llmdot/tree/main/documentation/docs)** · **[GitHub](https://github.com/local-llm-net/llmdot)** · **[NuGet (CLI)](https://www.nuget.org/packages/Llmdot.Cli)** · [local-llm.net](https://www.local-llm.net) (project site and hosted docs coming soon)
 
 [Vision](doc/vision.md) • [Architecture](doc/architecture.md) • [Roadmap](doc/roadmap.md) • [Platform Strategy](doc/platform-strategy.md) • [Model Reference](doc/model-architectures.md)
 
-[![The llmdot website homepage: "Run local GGUF language models from .NET", with a C# code sample that loads a GGUF model and streams tokens](doc/images/website-home.png)](https://llmdot.local-llm.net)
+[![The llmdot website homepage: "Run local GGUF language models from .NET", with a C# code sample that loads a GGUF model and streams tokens](doc/images/website-home.png)](https://github.com/local-llm-net/llmdot/tree/main/documentation/docs)
 
 ---
 
@@ -76,7 +76,7 @@ await foreach (var update in chat.GetStreamingResponseAsync(
     Console.Write(update.Text);
 ```
 
-More in the docs: [getting started](https://docs.local-llm.net/llmdot/getting-started/), [CLI](https://docs.local-llm.net/llmdot/cli/), [Microsoft.Extensions.AI](https://docs.local-llm.net/llmdot/extensions-ai/), [GPU backends](https://docs.local-llm.net/llmdot/gpu-backends/) (sources in [documentation/docs](documentation/docs)).
+More in the docs: [getting started](https://github.com/local-llm-net/llmdot/blob/main/documentation/docs/getting-started.md), [CLI](https://github.com/local-llm-net/llmdot/blob/main/documentation/docs/cli.md), [Microsoft.Extensions.AI](https://github.com/local-llm-net/llmdot/blob/main/documentation/docs/extensions-ai.md), [GPU backends](https://github.com/local-llm-net/llmdot/blob/main/documentation/docs/gpu-backends.md) (MkDocs sources in [documentation/docs](documentation/docs); the hosted site is coming soon).
 
 ---
 
@@ -86,10 +86,10 @@ The .NET inference landscape today forces developers into one of two uncomfortab
 
 | Option | Strength | Tradeoff |
 |---|---|---|
-| **`llama.cpp` bindings** | Broad model support | Native binaries, per-platform packaging, upstream integration debt |
-| **ONNX-based stacks** | Strong hardware acceleration | Model conversion, large native dependencies, toolchain friction |
+| **`llama.cpp` bindings**, e.g. [LLamaSharp](https://github.com/SciSharp/LLamaSharp) | Broad model support | Native binaries, per-platform packaging, upstream integration debt |
+| **ONNX-based stacks**, e.g. [ONNX Runtime GenAI](https://github.com/microsoft/onnxruntime-genai) | Strong hardware acceleration | Model conversion, large native dependencies, toolchain friction |
 
-`llmdot` takes a third position:
+If you need broad model coverage or GPU inference in .NET today, LLamaSharp is the mature option; llmdot is pre-alpha (see [Status](#status)). `llmdot` takes a third position:
 
 - **GGUF-native** execution with no conversion pipeline
 - **Pure managed core** — trimming-friendly, NativeAOT-friendly, single-file publish-friendly
@@ -305,6 +305,20 @@ Contribution areas most valuable right now:
 
 MIT. See [LICENSE](LICENSE) for details.
 
+## Which local-llm.net project should I use?
+
+| If you want to... | Use |
+|---|---|
+| Run local models today: a production server and in-process bindings, backed by llama.cpp | [mullama](https://github.com/local-llm-net/mullama) |
+| Run many model architectures in pure Rust | [unillm](https://github.com/local-llm-net/unillm) |
+| Understand GPU serving, with every inference step an inspectable micro-op | [rullur](https://github.com/local-llm-net/rullur) |
+| Measure honestly: evaluation methodology and AOT-compiled deployment bundles | [smid](https://github.com/local-llm-net/smid) |
+| Run GGUF models from .NET | [llmdot](https://github.com/local-llm-net/llmdot) |
+| Run models on-device in a Flutter / mobile app | [llamafu](https://github.com/local-llm-net/llamafu) |
+| Use a desktop app to chat with local models and your documents | [clowd](https://github.com/local-llm-net/clowd) |
+| Explore an experiment: LLM inference in a bare-metal unikernel | [cllm](https://github.com/local-llm-net/cllm) |
+| Learn how LLMs work by building one | [zigllm](https://github.com/local-llm-net/zigllm) |
+
 ---
 
 ## Part of the local-llm.net stack
@@ -314,13 +328,13 @@ MIT. See [LICENSE](LICENSE) for details.
 | Project | Language | What it does |
 |---|---|---|
 | [mullama](https://github.com/local-llm-net/mullama) | Python · Node · Go · PHP · Rust · C | Local LLM runtime & server, drop-in Ollama alternative |
-| [unillm](https://github.com/local-llm-net/unillm) | Rust | Modular inference runtime, 47 architectures |
+| [unillm](https://github.com/local-llm-net/unillm) | Rust | Modular pure-Rust inference runtime, 47 architectures implemented (LLaMA validated with real weights) |
 | [llamafu](https://github.com/local-llm-net/llamafu) | Dart / Flutter | On-device inference for mobile apps |
 | llmdot **(this project)** | C# / .NET | Local GGUF inference for the .NET ecosystem |
-| [cllm](https://github.com/local-llm-net/cllm) | C | Bare-metal unikernel — boots straight into inference |
+| [cllm](https://github.com/local-llm-net/cllm) | C | Bare-metal unikernel — boots and serves HTTP; linking inference in is in progress |
 | [zigllm](https://github.com/local-llm-net/zigllm) | Zig | Learn LLMs by building one, from tensors to text |
 | [clowd](https://github.com/local-llm-net/clowd) | Rust / Tauri | CPU-first desktop AI assistant with document RAG and MCP tools |
 | [rullur](https://github.com/local-llm-net/rullur) | Rust | Transparent inference engine, every step an inspectable micro-op |
 | [smid](https://github.com/local-llm-net/smid) | Rust | Compile a known LLM deployment into an immutable .smid bundle |
 
-🌐 [www.local-llm.net](https://www.local-llm.net) · 📚 [docs.local-llm.net](https://docs.local-llm.net) · 🐙 [github.com/local-llm-net](https://github.com/local-llm-net)
+🌐 [www.local-llm.net](https://www.local-llm.net) · 📚 docs.local-llm.net (coming soon) · 🐙 [github.com/local-llm-net](https://github.com/local-llm-net)
