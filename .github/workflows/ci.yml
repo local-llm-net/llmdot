@@ -8,7 +8,12 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+
+    runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v7
@@ -35,6 +40,7 @@ jobs:
       # Same pack step as publish.yml, so packaging problems show up on PRs
       # instead of on the release tag.
       - name: Pack
+        shell: bash
         run: |
           dotnet pack -c Release --no-build -o ./nupkgs
           ls -la ./nupkgs
