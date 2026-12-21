@@ -177,6 +177,7 @@ huggingface/
 
 # Allow small fixture models used in tests (explicit opt-in)
 !tests/**/fixtures/**/*.gguf
+!fuzz/corpus/**/*.gguf
 !tests/**/fixtures/**/*.bin
 
 # ---- Tokenizer / dataset caches -------------------------------------------
