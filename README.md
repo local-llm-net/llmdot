@@ -232,7 +232,7 @@ The core runtime is the single required dependency. GPU backends are additive an
 
 ### Releasing
 
-Push a tag such as `v0.2.0`. [`publish.yml`](.github/workflows/publish.yml) builds and tests at that version, packs all five packages, attests build provenance, pushes to nuget.org and creates the GitHub release. CI runs the same `dotnet pack` on every pull request.
+Move the `## [Unreleased]` entries in [CHANGELOG.md](CHANGELOG.md) under a new `## [X.Y.Z] - YYYY-MM-DD` heading, then push a tag such as `v0.2.0`. [`publish.yml`](.github/workflows/publish.yml) builds and tests at that version, packs all five packages, attests build provenance, pushes to nuget.org and creates the GitHub release, whose notes start with that changelog section. If the section is missing, the workflow stops before anything is published. CI runs the same `dotnet pack` on every pull request.
 
 One-time setup by a nuget.org owner of the `Llmdot.*` packages, either:
 

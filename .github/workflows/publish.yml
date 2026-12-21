@@ -3,6 +3,8 @@ name: Publish to NuGet
 # On a v* tag: build, test and pack every packable project at the tag's
 # version, attest build provenance for the packages, push them to nuget.org
 # and create a GitHub release with the packages and SHA256SUMS.txt attached.
+# The release notes start with the tag's section of CHANGELOG.md; without
+# one the job stops before anything is pushed to nuget.org.
 #
 # Credentials (owner setup, see README "Releasing"):
 #   - preferred: NuGet trusted publishing. Add a trusted publishing policy on
@@ -34,6 +36,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
@@ -53,6 +57,23 @@ jobs:
             exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+
+      # The GitHub release notes start with this version's "## [X.Y.Z]"
+      # section of CHANGELOG.md. No section: stop before anything is pushed.
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          awk -v v="$VERSION" '
+            /^## \[/ { if (found) exit; if (index($0, "[" v "]")) { found=1; next } }
+            found && /^\[[^]]+\]: / { exit }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/changelog-section.md"
+          if [ ! -s "$RUNNER_TEMP/changelog-section.md" ]; then
+            echo "::error::CHANGELOG.md has no '## [$VERSION]' section"
+            exit 1
+          fi
 
       - name: Restore dependencies
         run: dotnet restore
@@ -107,7 +128,11 @@ jobs:
           set -euo pipefail
           PRERELEASE=""
           if [[ "$VERSION" == *-* ]]; then PRERELEASE="--prerelease"; fi
-          cat > notes.md <<NOTES
+          cp "$RUNNER_TEMP/changelog-section.md" notes.md
+          cat >> notes.md <<NOTES
+
+          ### Packages
+
           Packages on nuget.org: Llmdot.Core, Llmdot.Extensions.AI, Llmdot.Metal, Llmdot.Vulkan and the \`llmdot\` tool (Llmdot.Cli), version ${VERSION}.
 
           \`\`\`bash
@@ -120,5 +145,6 @@ jobs:
           gh release create "$GITHUB_REF_NAME" nupkgs/* \
             --title "llmdot $GITHUB_REF_NAME" \
             --notes-file notes.md \
+            --generate-notes \
             --verify-tag \
             $PRERELEASE
