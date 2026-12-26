@@ -86,8 +86,41 @@ public sealed class LlmdotChatClient : IChatClient
 Behaviour:
 
 - Messages are projected to `ChatMessageEntry(role, content)` tuples. If the model has a `ChatTemplate`, it is used to format the prompt; otherwise the `<role>content` fallback runs.
-- Per-call `ChatOptions` overrides win over the registered `LlmdotOptions` for `MaxOutputTokens`, `Temperature`, and `StopSequences`.
-- `Metadata.ProviderName` is `"llmdot"`. `Metadata.DefaultModelId` is the resolved architecture string from the GGUF metadata.
+- Per-call `ChatOptions` overrides win over the registered `LlmdotOptions` for `MaxOutputTokens`, `Temperature`, `TopK`, and `TopP`. `StopSequences` and `Seed` are per-call only.
+- `Seed` makes sampling reproducible. Without a seed, or with a negative one, sampling is random. Seeds above `int.MaxValue` are reduced to 32 bits.
+- Other `ChatOptions` are ignored, including `FrequencyPenalty` and `PresencePenalty` (the sampler has a single `RepeatPenalty`, set in `LlmdotOptions`), `ModelId` (a client serves the one model it loaded), `Instructions`, `ResponseFormat`, and `Tools`.
+- `Usage` reports the input, output, and total token counts. The input count is the whole formatted prompt, including chat template tokens. The end-of-generation token is not counted as output.
+- `FinishReason` is `Stop` when the model ends its turn or a stop sequence appears, and `Length` when `MaxOutputTokens` is reached or the context window is full. It is `null` if the call was cancelled.
+- When streaming, the last update carries the `FinishReason` and a `UsageContent`.
+- `Metadata.ProviderName` is `"llmdot"`. `Metadata.DefaultModelId` is the resolved architecture string from the GGUF metadata. `GetService(typeof(ChatClientMetadata))` returns the same object, which is how middleware finds it.
+
+## OpenTelemetry
+
+Because responses carry usage and a finish reason, the `Microsoft.Extensions.AI` middleware can report them. This example prints a trace for each call, including token counts. It needs the `OpenTelemetry.Exporter.Console` package:
+
+```csharp
+using Llmdot.Extensions.AI;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Options;
+using OpenTelemetry;
+using OpenTelemetry.Trace;
+
+const string SourceName = "MyApp.Chat";
+
+using var tracing = Sdk.CreateTracerProviderBuilder()
+    .AddSource(SourceName)
+    .AddConsoleExporter()
+    .Build();
+
+using IChatClient chat = new LlmdotChatClient(Options.Create(new LlmdotOptions { ModelPath = "path/to/model.gguf" }))
+    .AsBuilder()
+    .UseOpenTelemetry(sourceName: SourceName)
+    .Build();
+
+Console.WriteLine(await chat.GetResponseAsync("Explain GGUF in one paragraph."));
+```
+
+Prompts and replies are not recorded unless you set `EnableSensitiveData` on the OpenTelemetry client.
 
 ## Backend selection
 
