@@ -32,5 +32,7 @@ package on NuGet predates this changelog.
 - Vectorized `exp`/`tanh` are accurate, and vector GELU is fixed.
 - Generation uses the model's BOS/EOG metadata, and the sampler is seeded once
   per generation rather than once per token.
+- Top-p sampling now also applies when top-k is enabled. It was skipped before,
+  so it had no effect with the default options.
 
 [Unreleased]: https://github.com/local-llm-net/llmdot/commits/main

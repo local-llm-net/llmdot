@@ -45,6 +45,8 @@ public sealed class Sampler
             var k = Math.Min(options.TopK, length);
             FindTopK(scaled, k, out var topIndices, out var topValues, length);
             _backend.Softmax(topValues);
+            if (options.TopP < 1f)
+                topValues = KeepNucleus(topValues, options.TopP);
             return topIndices[SampleFromProbabilities(topValues)];
         }
 
@@ -131,6 +133,25 @@ public sealed class Sampler
 
         indices = topIdx;
         values = topVal.AsSpan(0, k);
+    }
+
+    /// <summary>
+    /// Narrows probabilities sorted in descending order to the smallest prefix whose sum reaches
+    /// <paramref name="topP"/> (at least one), and renormalizes it.
+    /// </summary>
+    private Span<float> KeepNucleus(Span<float> sortedProbabilities, float topP)
+    {
+        var sum = 0f;
+        var count = 0;
+        while (count < sortedProbabilities.Length)
+        {
+            sum += sortedProbabilities[count++];
+            if (sum >= topP) break;
+        }
+
+        var nucleus = sortedProbabilities[..count];
+        _backend.Scale(nucleus, 1f / sum);
+        return nucleus;
     }
 
     private static int FindNucleus(ReadOnlySpan<float> probabilities, float topP, int[] indices, float[] values)
