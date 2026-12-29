@@ -27,6 +27,9 @@ package on NuGet predates this changelog.
 
 ### Fixed
 
+- BF16 weight matrices no longer throw `NotSupportedException` in
+  `TensorOps.MatMul`: the row-wise dequantization path handles BF16, so a
+  BF16 GGUF runs its first forward pass instead of failing on it.
 - Tokenization matches llama.cpp for byte-level BPE and SentencePiece.
 - Q2_K, Q3_K, Q4_K and Q5_K dequantization matches ggml.
 - Vectorized `exp`/`tanh` are accurate, and vector GELU is fixed.
