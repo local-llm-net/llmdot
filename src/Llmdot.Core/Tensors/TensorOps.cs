@@ -458,6 +458,9 @@ internal static class TensorOps
             case GgmlType.F16:
                 DequantizeF16.Dequantize(slice, dst, rowElements);
                 break;
+            case GgmlType.BF16:
+                DequantizeBF16.Dequantize(slice, dst, rowElements);
+                break;
             case GgmlType.Q4_0:
                 DequantizeQ4_0.Dequantize(slice, dst, 1, rowElements);
                 break;

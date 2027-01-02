@@ -12,6 +12,10 @@ namespace Llmdot.Core.Tests.Tensors;
 public class MatMulKernelTests
 {
     [Theory]
+    [InlineData(GgmlType.F16, 256, 8)]
+    [InlineData(GgmlType.F16, 1024, 600)]
+    [InlineData(GgmlType.BF16, 256, 8)]
+    [InlineData(GgmlType.BF16, 1024, 600)]
     [InlineData(GgmlType.Q4_0, 256, 8)]
     [InlineData(GgmlType.Q4_0, 1024, 600)]
     [InlineData(GgmlType.Q5_0, 256, 8)]
@@ -42,9 +46,57 @@ public class MatMulKernelTests
             Assert.True(Math.Abs(actual[r] - expected[r]) <= 1e-5 * scale + 1e-4, $"row {r}: {actual[r]} vs {expected[r]}");
     }
 
+
+    [Theory]
+    [InlineData(GgmlType.F16)]
+    [InlineData(GgmlType.BF16)]
+    public void MatMul_MultipleInputRows_MatchesDequantizedReference(GgmlType type)
+    {
+        const int inDim = 128;
+        const int outDim = 16;
+        const int inputRows = 3;
+        var weights = RandomWeights(type, inDim, outDim, seed: 42);
+        var input = Enumerable.Range(0, inputRows * inDim).Select(i => MathF.Cos(i * 0.11f)).ToArray();
+
+        var dense = new float[inDim * outDim];
+        TensorOps.DequantizeToFloat(weights, dense, type, outDim, inDim);
+
+        var actual = new float[inputRows * outDim];
+        TensorOps.MatMul(input, weights, actual, type, inDim, outDim);
+
+        for (var row = 0; row < inputRows; row++)
+        {
+            for (var r = 0; r < outDim; r++)
+            {
+                double expected = 0;
+                for (var i = 0; i < inDim; i++)
+                    expected += (double)dense[r * inDim + i] * input[row * inDim + i];
+                Assert.True(Math.Abs(actual[row * outDim + r] - expected) <= 1e-4 + 1e-5 * Math.Abs(expected),
+                    $"input row {row}, weight row {r}: {actual[row * outDim + r]} vs {expected}");
+            }
+        }
+    }
+
     /// <summary>Random block bytes with small, finite f16 scales at each block's scale offsets.</summary>
     private static byte[] RandomWeights(GgmlType type, int inDim, int outDim, int seed)
     {
+        if (type is GgmlType.F16 or GgmlType.BF16)
+        {
+            // Random bytes would mostly be NaN or huge exponents; encode small finite values instead.
+            var halfRandom = new Random(seed);
+            var halfData = new byte[inDim * outDim * 2];
+            for (var i = 0; i < inDim * outDim; i++)
+            {
+                var value = halfRandom.NextSingle() - 0.5f;
+                var bits = type == GgmlType.F16
+                    ? BitConverter.HalfToUInt16Bits((Half)value)
+                    : (ushort)(BitConverter.SingleToUInt32Bits(value) >> 16);
+                BinaryPrimitives.WriteUInt16LittleEndian(halfData.AsSpan(i * 2), bits);
+            }
+
+            return halfData;
+        }
+
         var (blockElements, blockBytes, scaleOffsets) = type switch
         {
             GgmlType.Q4_0 => (32, 18, new[] { 0 }),
