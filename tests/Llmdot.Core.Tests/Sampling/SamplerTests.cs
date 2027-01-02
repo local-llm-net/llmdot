@@ -567,6 +567,41 @@ public class SamplerTests
     }
 
     [Fact]
+    public void Combined_TopPNarrowsTopK()
+    {
+        var sampler = CreateSampler();
+        // Probabilities within the top 3 are about 0.37, 0.33 and 0.30.
+        var logits = new float[100];
+        logits[0] = 10f;
+        logits[1] = 9.9f;
+        logits[2] = 9.8f;
+        var samplingBuf = new float[100];
+        var samplingIdxBuf = new int[100];
+
+        HashSet<int> SampledTokens(float topP)
+        {
+            var options = new SamplingOptions
+            {
+                Temperature = 1f,
+                TopK = 3,
+                TopP = topP,
+                RepeatPenalty = 1f,
+                RepeatPenaltyWindowSize = 0,
+                Seed = 42,
+            };
+            sampler.BeginGeneration(options.Seed);
+            var tokens = new HashSet<int>();
+            for (var i = 0; i < 200; i++)
+                tokens.Add(sampler.Sample(logits, options, samplingBuf, samplingIdxBuf, new List<int>()));
+            return tokens;
+        }
+
+        Assert.Equal([0], SampledTokens(topP: 0.1f).Order());
+        Assert.Equal([0, 1], SampledTokens(topP: 0.5f).Order());
+        Assert.Equal([0, 1, 2], SampledTokens(topP: 1f).Order());
+    }
+
+    [Fact]
     public void Combined_TopKAndTopPAndRepeatPenalty()
     {
         var sampler = CreateSampler();

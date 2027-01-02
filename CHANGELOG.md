@@ -17,6 +17,9 @@ package on NuGet predates this changelog.
   from the GGUF file, multi-turn `ChatSession` and token streaming.
 - `Llmdot.Extensions.AI`: an `IChatClient` and `AddLlmdot()` for
   Microsoft.Extensions.AI.
+- `LlmdotChatClient` honours `TopP`, `TopK` and `Seed` from `ChatOptions`, reports
+  token usage and a finish reason (streaming included), and exposes its
+  `ChatClientMetadata` through `GetService`, so `UseOpenTelemetry()` can see them.
 - The `llmdot` tool (`Llmdot.Cli`) with `info`, `chat` and `complete`, plus
   sampling options; invalid arguments now get clear error messages.
 - AVX2/FMA matrix-vector kernels for Q4_0, Q5_0, Q8_0, Q4_K and Q6_K, and
@@ -35,5 +38,7 @@ package on NuGet predates this changelog.
 - Vectorized `exp`/`tanh` are accurate, and vector GELU is fixed.
 - Generation uses the model's BOS/EOG metadata, and the sampler is seeded once
   per generation rather than once per token.
+- Top-p sampling now also applies when top-k is enabled. It was skipped before,
+  so it had no effect with the default options.
 
 [Unreleased]: https://github.com/local-llm-net/llmdot/commits/main

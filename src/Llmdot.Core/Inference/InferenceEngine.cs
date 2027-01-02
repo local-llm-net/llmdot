@@ -79,9 +79,19 @@ public sealed class InferenceEngine
     /// is full, or when the model produces an end-of-generation token (EOS, end-of-turn), which is not
     /// yielded.
     /// </summary>
-    public async IAsyncEnumerable<int> Generate(
+    public IAsyncEnumerable<int> Generate(
         int[] promptTokens,
         GenerationOptions options,
+        CancellationToken cancellationToken = default) =>
+        Generate(promptTokens, options, new GenerationOutcome(), cancellationToken);
+
+    /// <summary>
+    /// Same as the public overload, and records why the generation ended in <paramref name="outcome"/>.
+    /// </summary>
+    internal async IAsyncEnumerable<int> Generate(
+        int[] promptTokens,
+        GenerationOptions options,
+        GenerationOutcome outcome,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         _kvCache.Reset();
@@ -117,7 +127,10 @@ public sealed class InferenceEngine
 
             var nextToken = _sampler.Sample(logits, options.Sampling, _buffers.SamplingBuf, _buffers.SamplingIdxBuf, recentTokens);
             if (_tokenizer.IsEndOfGeneration(nextToken))
+            {
+                outcome.StopReason = GenerationStopReason.EndOfGeneration;
                 yield break;
+            }
 
             recentTokens.Add(nextToken);
             if (recentTokens.Count > repeatWindowSize + 1)
@@ -131,17 +144,30 @@ public sealed class InferenceEngine
                 foreach (var stop in stopSequences)
                 {
                     if (text.Contains(stop, StringComparison.Ordinal))
+                    {
+                        outcome.StopReason = GenerationStopReason.StopSequence;
                         yield break;
+                    }
                 }
             }
 
             generated++;
-            if (generated >= options.MaxTokens || _kvCache.CurrentPosition >= _cfg.ContextLength)
+            if (generated >= options.MaxTokens)
+                break;
+
+            if (_kvCache.CurrentPosition >= _cfg.ContextLength)
+            {
+                outcome.StopReason = GenerationStopReason.ContextFull;
                 yield break;
+            }
 
             logits = ProcessToken(nextToken, _kvCache.CurrentPosition, _kvCache, _buffers);
             _kvCache.Advance();
         }
+
+        outcome.StopReason = generated >= options.MaxTokens
+            ? GenerationStopReason.MaxTokens
+            : GenerationStopReason.Cancelled;
     }
 
     private float[] ProcessToken(int token, int position, KvCache kvCache, InferenceBuffers buf)
